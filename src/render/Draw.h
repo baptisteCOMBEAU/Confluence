@@ -1,0 +1,33 @@
+﻿#pragma once
+
+#include <raylib.h>
+#include <string>
+
+#include "core/Types.h"
+
+class Draw
+{
+public:
+    static void Circle(vec2 _pos, float _radius, Color _color);
+    static void CircleWF(vec2 _pos, float _radius, Color _color);
+    static void Square(vec2 _pos, float _size, Color _color);
+    static void SquareWF(vec2 _pos, float _size, Color _color);
+    static void Rec(vec2 _pos, vec2 _size, Color _color);
+    static void RecWF(vec2 _pos, vec2 _size, Color _color);
+    static void Line(vec2 _pos1, vec2 _pos2, Color _color);
+    static void Text(vec2 _pos, std::string _text, Color _color);
+    
+    static void Sphere(vec3 _pos, float _radius, Color _color);
+    static void SphereWF(vec3 _pos, float _radius, Color _color);
+    static void Cube(vec3 _pos, vec3 _size, Color _color);
+    static void CubeWF(vec3 _pos, vec3 _size, Color _color);
+    static void Line(vec3 _pos1, vec3 _pos2, Color _color);
+    
+    static void Flush3D();
+    static void Flush2D();
+    
+private:
+    
+    static Vector2 ToRl(vec2 _pos);
+    static Vector3 ToRl(vec3 _pos);
+};

@@ -28,3 +28,4 @@ add_subdirectory(src/render)
 # Applications
 # ---------------------------------------------------------------------------
 add_subdirectory(apps/Template)
+add_subdirectory(apps/DrawTest)

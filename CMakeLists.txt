@@ -23,6 +23,7 @@ include(Dependencies)
 # ---------------------------------------------------------------------------
 add_subdirectory(src/core)
 add_subdirectory(src/render)
+add_subdirectory(src/particle-sim)
 
 # ---------------------------------------------------------------------------
 # Tests (run with: ctest --test-dir out/build/<preset>)
@@ -35,3 +36,4 @@ add_subdirectory(tests)
 # ---------------------------------------------------------------------------
 add_subdirectory(apps/Template)
 add_subdirectory(apps/DrawTest)
+add_subdirectory(apps/DensityTest)

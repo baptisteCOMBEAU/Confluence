@@ -1,5 +1,6 @@
 ﻿#include "render/Draw.h"
 
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -15,6 +16,7 @@ namespace
         float       radius;
         Color       color;
         std::string text;
+        float       thickness = 1.0f;   // 2D outlines and lines
     };
 
     std::vector<Command> s_2d;
@@ -31,9 +33,9 @@ void Draw::Circle(vec2 _pos, float _radius, Color _color)
     s_2d.push_back({ Shape::Circle, vec3(_pos, 0.0f), vec3(0.0f), _radius, _color, {} });
 }
 
-void Draw::CircleWF(vec2 _pos, float _radius, Color _color)
+void Draw::CircleWF(vec2 _pos, float _radius, Color _color, float _thickness)
 {
-    s_2d.push_back({ Shape::CircleWF, vec3(_pos, 0.0f), vec3(0.0f), _radius, _color, {} });
+    s_2d.push_back({ Shape::CircleWF, vec3(_pos, 0.0f), vec3(0.0f), _radius, _color, {}, _thickness });
 }
 
 void Draw::Square(vec2 _pos, float _size, Color _color)
@@ -41,9 +43,9 @@ void Draw::Square(vec2 _pos, float _size, Color _color)
     Rec(_pos, vec2(_size), _color);
 }
 
-void Draw::SquareWF(vec2 _pos, float _size, Color _color)
+void Draw::SquareWF(vec2 _pos, float _size, Color _color, float _thickness)
 {
-    RecWF(_pos, vec2(_size), _color);
+    RecWF(_pos, vec2(_size), _color, _thickness);
 }
 
 void Draw::Rec(vec2 _pos, vec2 _size, Color _color)
@@ -51,14 +53,14 @@ void Draw::Rec(vec2 _pos, vec2 _size, Color _color)
     s_2d.push_back({ Shape::Rec, vec3(_pos, 0.0f), vec3(_size, 0.0f), 0.0f, _color, {} });
 }
 
-void Draw::RecWF(vec2 _pos, vec2 _size, Color _color)
+void Draw::RecWF(vec2 _pos, vec2 _size, Color _color, float _thickness)
 {
-    s_2d.push_back({ Shape::RecWF, vec3(_pos, 0.0f), vec3(_size, 0.0f), 0.0f, _color, {} });
+    s_2d.push_back({ Shape::RecWF, vec3(_pos, 0.0f), vec3(_size, 0.0f), 0.0f, _color, {}, _thickness });
 }
 
-void Draw::Line(vec2 _pos1, vec2 _pos2, Color _color)
+void Draw::Line(vec2 _pos1, vec2 _pos2, Color _color, float _thickness)
 {
-    s_2d.push_back({ Shape::Line2D, vec3(_pos1, 0.0f), vec3(_pos2, 0.0f), 0.0f, _color, {} });
+    s_2d.push_back({ Shape::Line2D, vec3(_pos1, 0.0f), vec3(_pos2, 0.0f), 0.0f, _color, {}, _thickness });
 }
 
 void Draw::Text(vec2 _pos, std::string _text, Color _color)
@@ -118,10 +120,11 @@ void Draw::Flush2D()
         switch (c.shape)
         {
         case Shape::Circle:   DrawCircleV(ToRl(a), c.radius, c.color); break;
-        case Shape::CircleWF: DrawCircleLinesV(ToRl(a), c.radius, c.color); break;
+        // Ring from (radius - thickness) to radius; 0 segments lets raylib pick enough to stay smooth
+        case Shape::CircleWF: DrawRing(ToRl(a), std::max(c.radius - c.thickness, 0.0f), c.radius, 0.0f, 360.0f, 0, c.color); break;
         case Shape::Rec:      DrawRectangleRec(CenteredRec(a, b), c.color); break;
-        case Shape::RecWF:    DrawRectangleLinesEx(CenteredRec(a, b), 1.0f, c.color); break;
-        case Shape::Line2D:   DrawLineV(ToRl(a), ToRl(b), c.color); break;
+        case Shape::RecWF:    DrawRectangleLinesEx(CenteredRec(a, b), c.thickness, c.color); break;
+        case Shape::Line2D:   DrawLineEx(ToRl(a), ToRl(b), c.thickness, c.color); break;
         case Shape::Text:     DrawText(c.text.c_str(), static_cast<int>(a.x), static_cast<int>(a.y), 20, c.color); break;
         default: break;
         }

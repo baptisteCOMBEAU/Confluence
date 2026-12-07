@@ -8,13 +8,15 @@
 class Draw
 {
 public:
+    // 2D, screen space (pixels). _thickness is the outline / line width in pixels;
+    // outlines grow inward, so a shape never draws outside its size.
     static void Circle(vec2 _pos, float _radius, Color _color);
-    static void CircleWF(vec2 _pos, float _radius, Color _color);
+    static void CircleWF(vec2 _pos, float _radius, Color _color, float _thickness = 1.0f);
     static void Square(vec2 _pos, float _size, Color _color);
-    static void SquareWF(vec2 _pos, float _size, Color _color);
+    static void SquareWF(vec2 _pos, float _size, Color _color, float _thickness = 1.0f);
     static void Rec(vec2 _pos, vec2 _size, Color _color);
-    static void RecWF(vec2 _pos, vec2 _size, Color _color);
-    static void Line(vec2 _pos1, vec2 _pos2, Color _color);
+    static void RecWF(vec2 _pos, vec2 _size, Color _color, float _thickness = 1.0f);
+    static void Line(vec2 _pos1, vec2 _pos2, Color _color, float _thickness = 1.0f);
     static void Text(vec2 _pos, std::string _text, Color _color);
     
     static void Sphere(vec3 _pos, float _radius, Color _color);

@@ -27,8 +27,9 @@ Executables are placed in `out/build/<preset>/bin`.
 
 ## Project Structure
 
-- `src/core` - `Confluence::Core`, links glm
+- `src/core` - `Confluence::Core`, links glm and Threads: types, version, `SafeQueue<T>` and `ThreadPool` (phase sync uses `std::barrier`)
 - `src/render` - `Confluence::Render`, links raylib and glm
 - `apps/` - executables, each linking Core and Render
+- `tests/` - CTest executables; run with `ctest --test-dir out/build/debug --output-on-failure`
 - `vendor/` - third-party sources: raylib 6.2, glm, Dear ImGui 1.93.1
 - `cmake/` - warning flags and dependency setup

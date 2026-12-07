@@ -25,6 +25,12 @@ add_subdirectory(src/core)
 add_subdirectory(src/render)
 
 # ---------------------------------------------------------------------------
+# Tests (run with: ctest --test-dir out/build/<preset>)
+# ---------------------------------------------------------------------------
+enable_testing()
+add_subdirectory(tests)
+
+# ---------------------------------------------------------------------------
 # Applications
 # ---------------------------------------------------------------------------
 add_subdirectory(apps/Template)

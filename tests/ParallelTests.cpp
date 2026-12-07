@@ -13,15 +13,7 @@ namespace
 {
 int g_failures = 0;
 
-#define CHECK(cond)                                                                    \
-    do                                                                                 \
-    {                                                                                  \
-        if (!(cond))                                                                   \
-        {                                                                              \
-            std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); \
-            ++g_failures;                                                              \
-        }                                                                              \
-    } while (false)
+#define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); ++g_failures; } } while (false)
 
 void Run(char const* _name, void (*_test)())
 {

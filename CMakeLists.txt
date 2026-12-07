@@ -34,3 +34,4 @@ add_subdirectory(tests)
 # Applications
 # ---------------------------------------------------------------------------
 add_subdirectory(apps/Template)
+add_subdirectory(apps/DrawTest)

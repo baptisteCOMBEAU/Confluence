@@ -1,11 +1,12 @@
 #include <atomic>
-#include <barrier>
 #include <chrono>
 #include <cstdio>
 #include <numeric>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
+#include "core/Barrier.h"
 #include "core/SafeQueue.h"
 #include "core/ThreadPool.h"
 
@@ -138,7 +139,70 @@ void ThreadPool_RejectsTasksAfterShutdown()
     CHECK(!pool.Submit(nullptr));
 }
 
-// Solver pattern: K bands > N workers, each phase synchronised by a reusable std::barrier.
+void Barrier_RejectsZeroExpected()
+{
+    bool thrown = false;
+    try
+    {
+        Barrier barrier(0);
+    }
+    catch (std::invalid_argument const&)
+    {
+        thrown = true;
+    }
+    CHECK(thrown);
+}
+
+void Barrier_SingleParticipantNeverBlocks()
+{
+    Barrier barrier(1);
+    for (int i = 0; i < 3; ++i)
+    {
+        barrier.ArriveAndWait(); // la phase se termine immédiatement
+        barrier.Arrive();
+    }
+    CHECK(true); // atteint = aucun blocage
+}
+
+void Barrier_ArriveDoesNotBlock()
+{
+    Barrier barrier(3);
+    barrier.Arrive(); // 2 restantes
+    barrier.Arrive(); // 1 restante
+    barrier.ArriveAndWait(); // dernière : termine la phase sans attendre
+    CHECK(true);
+}
+
+// N threads font kPhases phases : à chaque sortie de barrière, tous ont fini la phase.
+void Barrier_ReusableAcrossPhases()
+{
+    constexpr int kThreads = 4;
+    constexpr int kPhases  = 200;
+
+    Barrier          barrier(kThreads);
+    std::atomic<int> arrivals{ 0 };
+    std::atomic<int> errors{ 0 };
+
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t)
+        threads.emplace_back([&] {
+            for (int phase = 1; phase <= kPhases; ++phase)
+            {
+                ++arrivals;
+                barrier.ArriveAndWait();
+                if (arrivals.load() < phase * kThreads)
+                    ++errors; // un thread est sorti avant que la phase soit complète
+                barrier.ArriveAndWait(); // sépare la vérification de la phase suivante
+            }
+        });
+
+    for (std::thread& t : threads)
+        t.join();
+    CHECK(errors == 0);
+    CHECK(arrivals == kThreads * kPhases);
+}
+
+// Pattern Solver : K bandes > N workers, chaque phase synchronisée par une Barrier réutilisable.
 void ThreadPool_BarrierDispatchMoreBandsThanThreads()
 {
     constexpr int kThreads = 2;
@@ -146,7 +210,7 @@ void ThreadPool_BarrierDispatchMoreBandsThanThreads()
     constexpr int kPhases  = 100;
 
     ThreadPool       pool(kThreads);
-    std::barrier     phaseDone(kBands + 1);
+    Barrier          phaseDone(kBands + 1);
     std::vector<int> bands(kBands, 0);
 
     for (int phase = 0; phase < kPhases; ++phase)
@@ -154,9 +218,9 @@ void ThreadPool_BarrierDispatchMoreBandsThanThreads()
         for (int b = 0; b < kBands; ++b)
             pool.Submit([&, b] {
                 ++bands[b]; // each task writes only its own band
-                (void)phaseDone.arrive();
+                phaseDone.Arrive();
             });
-        phaseDone.arrive_and_wait();
+        phaseDone.ArriveAndWait();
 
         // After the barrier every band has completed exactly `phase + 1` steps.
         for (int value : bands)
@@ -176,7 +240,11 @@ int main()
     Run("ThreadPool default uses at least one thread", ThreadPool_DefaultUsesAtLeastOneThread);
     Run("ThreadPool runs every task before shutdown returns", ThreadPool_RunsEveryTaskBeforeShutdownReturns);
     Run("ThreadPool rejects tasks after shutdown", ThreadPool_RejectsTasksAfterShutdown);
-    Run("ThreadPool + std::barrier, 8 bands on 2 threads", ThreadPool_BarrierDispatchMoreBandsThanThreads);
+    Run("Barrier rejects zero expected", Barrier_RejectsZeroExpected);
+    Run("Barrier single participant never blocks", Barrier_SingleParticipantNeverBlocks);
+    Run("Barrier Arrive() does not block", Barrier_ArriveDoesNotBlock);
+    Run("Barrier reusable across 200 phases, 4 threads", Barrier_ReusableAcrossPhases);
+    Run("ThreadPool + Barrier, 8 bands on 2 threads", ThreadPool_BarrierDispatchMoreBandsThanThreads);
 
     std::printf("\n%d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;

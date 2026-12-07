@@ -2,6 +2,12 @@
 
 A C++20 project using the CMake build system.
 
+## Architecture & Roadmap
+
+![Architecture and roadmap](docs/architecture-roadmap.png)
+
+Editable source: [`docs/Guide.excalidraw`](docs/Guide.excalidraw) (open it at [excalidraw.com](https://excalidraw.com) or with the VS Code Excalidraw extension).
+
 ## Requirements
 
 - CMake 3.20 or higher

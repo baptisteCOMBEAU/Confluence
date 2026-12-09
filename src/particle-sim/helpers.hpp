@@ -2,13 +2,71 @@
 #include <glm/common.hpp>
 #include <glm/gtc/constants.hpp>
 #include <glm/exponential.hpp>
+#include <glm/geometric.hpp>
+
+#include <vector>
+
+#include "core/Types.h"
 
 namespace ParticleSim
 {
     inline float SmoothingInfluence(float _radius, float _dst)
     {
-        float volume = (float)(glm::pow(glm::pi<float>(), 8)) / 4.0f;
+        // 2D normalization of (r - d)^3: integral over the disk = pi * r^5 / 10
+        float volume = glm::pi<float>() * glm::pow(_radius, 5.0f) / 10.0f;
         float value = glm::max(0.0f, _radius - _dst);
         return value * value * value / volume;
     }
+
+    // d/d(dst) of SmoothingInfluence: negative inside the radius (influence falls off with distance), 0 outside
+    inline float SmoothingInfluenceDerivative(float _radius, float _dst)
+    {
+        if (_dst >= _radius)
+            return 0.0f;
+
+        float volume = glm::pi<float>() * glm::pow(_radius, 5.0f) / 10.0f;
+        float value = _radius - _dst;
+        return -3.0f * value * value / volume;
+    }
+
+    inline void Density(vec3 _samplePoint, float _radius, std::vector<vec3> const& _particles, float& _density)
+    {
+        const float mass = 1;
+
+        for (vec3 const& p : _particles)
+        {
+            float dst = glm::distance(p, _samplePoint);
+            if (dst > _radius || dst == 0.0f)
+                continue;
+            
+            float influence = SmoothingInfluence(_radius, dst);
+            _density += influence * mass;
+        }           
+    }
+    
+    inline float CalculatePressureForce(float _density, float _targetDensity, float _pressureMult)
+    {
+        float densityError = _density - _targetDensity;
+        return _pressureMult * densityError;
+    }
+    
+    inline ivec2 PositionToCellCoordinates(vec2 _pos, float _radius)
+    {
+        int cellX = (int)glm::floor(_pos.x / _radius);
+        int cellY = (int)glm::floor(_pos.y / _radius);
+        return ivec2(cellX, cellY);
+    }
+    
+    inline uint32_t HashCell(ivec2 _cell)
+    {
+        uint32_t a = (uint32_t)_cell.x * 15823;
+        uint32_t b = (uint32_t)_cell.y * 9737333;
+        return a + b;
+    }
+    
+    inline uint32_t GetKeyFromHash(uint32_t _hash, uint32_t _lookupLength)
+    {
+        return _hash % _lookupLength;
+    }
+
 }

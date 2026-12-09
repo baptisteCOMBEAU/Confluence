@@ -18,7 +18,17 @@ public:
     static void RecWF(vec2 _pos, vec2 _size, Color _color, float _thickness = 1.0f);
     static void Line(vec2 _pos1, vec2 _pos2, Color _color, float _thickness = 1.0f);
     static void Text(vec2 _pos, std::string _text, Color _color);
-    
+
+    // 2D gradients. Circles go from the center (or the ring's inner edge) to the rim,
+    // rectangles from top to bottom, lines from _pos1 to _pos2.
+    static void Circle(vec2 _pos, float _radius, Color _inner, Color _outer);
+    static void CircleWF(vec2 _pos, float _radius, Color _inner, Color _outer, float _thickness = 1.0f);
+    static void Square(vec2 _pos, float _size, Color _top, Color _bottom);
+    static void SquareWF(vec2 _pos, float _size, Color _top, Color _bottom, float _thickness = 1.0f);
+    static void Rec(vec2 _pos, vec2 _size, Color _top, Color _bottom);
+    static void RecWF(vec2 _pos, vec2 _size, Color _top, Color _bottom, float _thickness = 1.0f);
+    static void Line(vec2 _pos1, vec2 _pos2, Color _start, Color _end, float _thickness = 1.0f);
+
     static void Sphere(vec3 _pos, float _radius, Color _color);
     static void SphereWF(vec3 _pos, float _radius, Color _color);
     static void Cube(vec3 _pos, vec3 _size, Color _color);

@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "core/SafeQueue.h"
-#include "core/ThreadPool.h"
+#include "core/ThreadPool.hpp"
 
 namespace
 {

@@ -1,4 +1,4 @@
-#include "core/ThreadPool.h"
+#include "core/ThreadPool.hpp"
 
 #include <algorithm>
 #include <utility>

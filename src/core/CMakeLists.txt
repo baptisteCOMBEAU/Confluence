@@ -4,7 +4,7 @@ add_library(ConfluenceCore STATIC
     Types.h
     Version.h                   Version.cpp
     SafeQueue.h
-    ThreadPool.h                ThreadPool.cpp
+    ThreadPool.hpp              ThreadPool.cpp
 )
 add_library(Confluence::Core ALIAS ConfluenceCore)
 

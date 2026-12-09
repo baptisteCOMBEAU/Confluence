@@ -1,0 +1,129 @@
+﻿#ifndef CONFLUENCE_PARTICLE_SOLVER_H
+#define CONFLUENCE_PARTICLE_SOLVER_H
+#include <algorithm>
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+#include "core/ThreadPool.hpp"
+#include "core/Types.h"
+#include "helpers.hpp"
+
+namespace ParticleSim
+{
+    struct Bounds
+    {
+        vec2 min = { -50.0f, -50.0f };
+        vec2 max = {  50.0f,  50.0f };
+
+        vec2 Size() const   { return max - min; }
+        vec2 Center() const { return (min + max) * 0.5f; }
+    };
+
+    class Solver
+    {
+    public:
+        void Init(std::size_t _count);
+        void AddParticles(std::vector<vec3> const& _particles);
+
+        void SetBounds(Bounds const& _bounds);
+        Bounds const& GetBounds() const { return m_bounds; }
+        
+        void ResolveBoundsCollisions();
+
+        void UpdateSpatialLookup();
+        void SimulationStep(float _dt);
+
+        // Call UpdateSpatialLookup after to maintain integrity
+        void SetSmoothingRadius(float _radius) { m_smoothingRadius = glm::max(_radius, 0.01f); }
+        float GetSmoothingRadius() const { return m_smoothingRadius; }
+        void SetTargetDensity(float _density) { m_targetDensity = _density; }
+        float GetTargetDensity() const { return m_targetDensity; }
+        void SetPressureMultiplier(float _p) { m_pressureMultiplier = _p; }
+        float GetPressureMultiplier() const { return m_pressureMultiplier; }
+        
+        uint32_t CellKey(ivec2 _cell) const { return GetKeyFromHash(HashCell(_cell), static_cast<uint32_t>(m_spatialLookup.size())); }
+
+        template <typename Func>
+        void ForEachCandidate(vec2 _pos, Func&& _func) const;
+        
+        template <typename Func>
+        void ForEachInRadius(vec2 _pos, Func&& _func) const;
+        
+        float DensityAt(vec2 _pos) const;
+        vec2 PressureForceAt(vec2 _pos) const;
+
+        std::vector<vec2> const& Positions() const { return m_positions; }
+        std::vector<float> const& Densities() const { return m_densities; }
+        std::vector<vec2> const& Velocities() const { return m_velocities; }
+        std::size_t ParticleCount() const { return m_positions.size(); }
+
+    private:
+        vec2 ClampToBounds(vec2 _p) const;
+
+        std::vector<vec2> m_positions;
+        std::vector<float> m_densities;
+        std::vector<vec2> m_velocities;
+        
+        float m_targetDensity = 1.0f;
+        float m_pressureMultiplier = 1.0f;
+        
+        Bounds m_bounds;
+
+        std::vector<std::pair<uint32_t, uint32_t>> m_spatialLookup; // cellKey -> index
+        std::vector<uint32_t> m_startIndices;
+        
+        float m_smoothingRadius = 5.0f;
+        float m_pixelsPerUnit = 15.0f;
+        
+        ThreadPool m_pool;
+    };
+
+    template <typename Func>
+    void Solver::ForEachCandidate(vec2 _pos, Func&& _func) const
+    {
+        if (m_spatialLookup.empty())
+            return;
+
+        ivec2 const center = PositionToCellCoordinates(_pos, m_smoothingRadius);
+
+        uint32_t visitedKeys[9];
+        int visitedCount = 0;
+
+        for (int dy = -1; dy <= 1; ++dy)
+        {
+            for (int dx = -1; dx <= 1; ++dx)
+            {
+                uint32_t const key = CellKey(center + ivec2(dx, dy));
+
+                // Two neighbouring cells can hash to the same key: walk each bucket once, or particles get counted twice
+                if (std::find(visitedKeys, visitedKeys + visitedCount, key) != visitedKeys + visitedCount)
+                    continue;
+                visitedKeys[visitedCount++] = key;
+
+                uint32_t const start = m_startIndices[key];
+                if (start == UINT32_MAX)
+                    continue;
+
+                for (std::size_t i = start; i < m_spatialLookup.size() && m_spatialLookup[i].first == key; ++i)
+                    _func(m_spatialLookup[i].second);
+            }
+        }
+    }
+
+    template <typename Func>
+    void Solver::ForEachInRadius(vec2 _pos, Func&& _func) const
+    {
+        float const radiusSq = m_smoothingRadius * m_smoothingRadius;
+
+        ForEachCandidate(_pos, [&](uint32_t _index)
+        {
+            vec2 const d = vec2(m_positions[_index]) - _pos;
+            if (glm::dot(d, d) <= radiusSq)
+                _func(_index);
+        });
+    }
+}
+
+#endif
+

@@ -96,7 +96,7 @@ static void SubmitParticles(DensitySettings const& _s)
 
 int main()
 {
-    Window window({ 1280, 720 }, std::string("Confluence Density Test ") + GetVersionString());
+    Window window({ 1280, 720 }, std::string("Confluence Density Test "));
     ImGuiLayer::Init();
 
     DensitySettings settings;

@@ -51,7 +51,7 @@ namespace ParticleSim
         void ForEachInRadius(vec2 _pos, Func&& _func) const;
         
         float DensityAt(vec2 _pos) const;
-        vec2 PressureForceAt(vec2 _pos) const;
+        vec2 PressureForceAt(int _index) const;
 
         std::vector<vec2> const& Positions() const { return m_positions; }
         std::vector<float> const& Densities() const { return m_densities; }
@@ -59,7 +59,7 @@ namespace ParticleSim
         std::size_t ParticleCount() const { return m_positions.size(); }
 
     private:
-        vec2 ClampToBounds(vec2 _p) const;
+        void ClampToBounds(vec2& _p, vec2& _v) const;
 
         std::vector<vec2> m_positions;
         std::vector<float> m_densities;

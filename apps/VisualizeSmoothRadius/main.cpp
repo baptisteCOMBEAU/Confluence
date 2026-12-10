@@ -91,7 +91,7 @@ static void SubmitParticles(std::vector<vec3> const& _particles, Settings const&
 
 int main()
 {
-    Window window({ 1280, 720 }, std::string("Confluence Visualize Smooth Radius ") + GetVersionString());
+    Window window({ 1280, 720 }, std::string("Confluence Visualize Smooth Radius "));
     ImGuiLayer::Init();
 
     std::vector<vec3> const particles = GenerateParticles(kParticleCount, kZoneSize, kSeed);

@@ -215,7 +215,7 @@ static void SubmitCursorCells(vec2 _cursor, float _cellSize)
 
 int main()
 {
-    Window window({ 1280, 720 }, std::string("Confluence Spatial Partition Test ") + GetVersionString());
+    Window window({ 1280, 720 }, std::string("Confluence Spatial Partition Test "));
     ImGuiLayer::Init();
 
     Settings settings;

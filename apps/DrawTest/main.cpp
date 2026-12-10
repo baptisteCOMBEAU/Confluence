@@ -137,7 +137,7 @@ static void SubmitShape(TestState const& _s)
 
 int main()
 {
-    Window window({ 1280, 720 }, std::string("Confluence Draw Test ") + GetVersionString());
+    Window window({ 1280, 720 }, std::string("Confluence Draw Test "));
     ImGuiLayer::Init();
 
     Camera3D camera   = {};

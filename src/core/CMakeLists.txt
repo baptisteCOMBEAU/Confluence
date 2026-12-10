@@ -2,7 +2,6 @@ find_package(Threads REQUIRED)
 
 add_library(ConfluenceCore STATIC
     Types.h
-    Version.h                   Version.cpp
     SafeQueue.h
     ThreadPool.hpp              ThreadPool.cpp
 )

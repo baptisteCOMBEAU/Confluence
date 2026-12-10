@@ -50,6 +50,13 @@ namespace ParticleSim
         return _pressureMult * densityError;
     }
     
+    inline float CalculateSharedPressureForce(float _density, float _oDensity, float _targetDensity, float _pressureMult)
+    {
+        float d1 = CalculatePressureForce(_density, _targetDensity, _pressureMult);
+        float d2 = CalculatePressureForce(_oDensity, _targetDensity, _pressureMult);
+        return (d1 + d2) * 0.5f;
+    }
+    
     inline ivec2 PositionToCellCoordinates(vec2 _pos, float _radius)
     {
         int cellX = (int)glm::floor(_pos.x / _radius);

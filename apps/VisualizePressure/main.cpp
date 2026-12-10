@@ -7,7 +7,6 @@
 #include <raylib.h>
 
 #include "core/Types.h"
-#include "core/Version.h"
 #include "particle-sim/Solver.h"
 #include "render/Draw.h"
 #include "render/ImGuiLayer.h"
@@ -36,13 +35,21 @@ struct Settings
     vec2  boundsSize      = { 80.0f, 45.0f };
     float smoothingRadius = 3.0f;
     
-    float targetDensity       = 1.0f;
-    float pressureMultiplier  = 1.0f;
+    float targetDensity       = 0.1f;
+    float pressureMultiplier  = 50.0f;
 
-    int   texelsPerUnit       = 4; // density texture resolution
+    int   texelsPerUnit       = 10; // density texture resolution
+    
+    bool  isPaused = true;
 
     bool operator==(Settings const&) const = default;
 };
+
+static ThreadPool& TexturePool()
+{
+    static ThreadPool texturePool;
+    return texturePool;
+}
 
 static vec2 ToScreen(vec2 _world)
 {
@@ -70,15 +77,16 @@ static void BuildTexture(Settings const& _s, ParticleSim::Solver const& _solver,
     vec2 const resolution = { static_cast<float>(width), static_cast<float>(height) };
 
     std::vector<Color> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
-    for (int y = 0; y < height; ++y)
+    TexturePool().ParallelFor(0, static_cast<std::size_t>(height), [&](std::size_t row)
     {
+        int y = static_cast<int>(row);
         for (int x = 0; x < width; ++x)
         {
             vec2 const uv     = (vec2(static_cast<float>(x), static_cast<float>(y)) + 0.5f) / resolution;
             vec2 const sample = bounds.min + uv * size;
             pixels[static_cast<std::size_t>(y * width + x)] = GetInterpolatedColor(_s, _solver.DensityAt(sample));
         }
-    }
+    });
 
     if (_texture.id == 0 || _texture.width != width || _texture.height != height)
     {
@@ -111,6 +119,9 @@ static void Rebuild(ParticleSim::Solver& _solver, Settings const& _s)
     _solver.Init(particles.size());
     _solver.SetBounds({ -half, half });
     _solver.AddParticles(particles);
+    _solver.SetPressureMultiplier(_s.pressureMultiplier);
+    _solver.SetSmoothingRadius(_s.smoothingRadius);
+    _solver.SetTargetDensity(_s.targetDensity);
 }
 
 static bool DrawPanel(Settings& _s, ParticleSim::Solver& _solver)
@@ -123,15 +134,20 @@ static bool DrawPanel(Settings& _s, ParticleSim::Solver& _solver)
     rebuild |= ImGui::DragInt("Particles", &_s.particleCount, 10.0f, 1, 20000);
     rebuild |= ImGui::DragInt("Seed", &_s.seed);
     rebuild |= ImGui::DragFloat2("Bounds", &_s.boundsSize.x, 0.5f, 5.0f, 200.0f, "%.0f u");
-    ImGui::DragFloat("Smoothing Radius", &_s.smoothingRadius, 0.05f, 0.5f, 20.0f, "%.2f u");
+    if (ImGui::DragFloat("Smoothing Radius", &_s.smoothingRadius, 0.05f, 0.5f, 20.0f, "%.2f u"))
+        _solver.SetSmoothingRadius(_s.smoothingRadius);
 
     ImGui::Separator();
-    if (ImGui::DragFloat("Target Density", &_s.targetDensity, 0.01f, 0.01f, 5.0f, "%.01f"))
+    if (ImGui::DragFloat("Target Density", &_s.targetDensity, 0.001f, 0.001f, 1.000f, "%.3f"))
         _solver.SetTargetDensity(_s.targetDensity);
-    if (ImGui::DragFloat("Pressure Multiplier", &_s.pressureMultiplier, 0.1f, 0.1f, 5.0f, "%.1f"))
+    if (ImGui::DragFloat("Pressure Multiplier", &_s.pressureMultiplier, 1.0f, 0.1f, 500.0f, "%1f"))
         _solver.SetPressureMultiplier(_s.pressureMultiplier);
-    
     ImGui::DragInt("Texels Per Unit", &_s.texelsPerUnit, 0.1f, 1, 16);
+    
+    if (_s.isPaused)
+        _s.isPaused = !ImGui::Button("Run");
+    else
+        _s.isPaused = ImGui::Button("Pause");
 
     ImGui::Separator();
     ImGui::Text("%d FPS", GetFPS());
@@ -142,7 +158,7 @@ static bool DrawPanel(Settings& _s, ParticleSim::Solver& _solver)
 
 int main()
 {
-    Window window({ 1280, 720 }, std::string("Confluence Visualize Pressure ") + GetVersionString());
+    Window window({ 1280, 720 }, std::string("Confluence Visualize Pressure "));
     ImGuiLayer::Init();
 
     Settings settings;
@@ -154,6 +170,8 @@ int main()
     Settings builtSettings;
     bool textureDirty = true;
 
+    float accumulator = 0.0f;
+    
     while (!window.ShouldClose())
     {
         ImGuiLayer::BeginFrame();
@@ -163,6 +181,18 @@ int main()
         solver.SetSmoothingRadius(settings.smoothingRadius);
         solver.UpdateSpatialLookup();
 
+        
+        if (settings.isPaused == false)
+        {
+            accumulator += GetFrameTime();  
+            while (accumulator >= 0.066f)
+            {
+                solver.SimulationStep(0.066f);
+                accumulator -= 0.066f;
+            }
+            textureDirty = true;
+        }
+        
         // Particles don't move in this scene: only resample the density when a setting changed
         if (textureDirty || settings != builtSettings)
         {

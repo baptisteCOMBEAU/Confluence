@@ -9,7 +9,7 @@
 
 namespace
 {
-    // Borne une position d'échantillonnage dans [0.5, _maxPos].
+    // Clamp de position
     float ClampSample(float _pos, float _maxPos)
     {
         // Guarde pour un possible NaN
@@ -20,7 +20,7 @@ namespace
     }
 
     // Somme des différences centrées (u[i+1] − u[i−1]) + (v[j+1] − v[j−1])
-    // La divergence = sum × 0.5 / h.
+    // Divergence = sum × 0.5 / h.
     float CentralDifferenceSum(FluidGrid const& _grid, float const* _u, float const* _v, int _i, int _j)
     {
         float const dudx = _u[_grid.Index(_i + 1, _j)] - _u[_grid.Index(_i - 1, _j)];

@@ -46,7 +46,7 @@ void BandDispatcher::Run(int _rowCount, Kernel const& _kernel)
         return;
     }
 
-    // Avec un ThreadPool 
+    // Parrallèle 
     for (int band = 0; band < m_bandCount; ++band)
     {
         int begin = 0;
@@ -60,7 +60,7 @@ void BandDispatcher::Run(int _rowCount, Kernel const& _kernel)
             m_phaseDone.Arrive();
         };
 
-        // Pour éviter un deadlock 
+        // Pour éviter un deadlock !!!
         if (m_pool->Submit(task) == false)
             task();
     }

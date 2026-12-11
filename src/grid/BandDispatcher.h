@@ -12,7 +12,7 @@ class BandDispatcher
 public:
     using Kernel = std::function<void(int _rowBegin, int _rowEnd)>;
 
-    // _pool peut être nullptr (mode séquentiel)
+    // Si _pool = nullptr alors mode séquentiel
     BandDispatcher(ThreadPool* _pool, int _bandCount);
 
     // Non-copyable

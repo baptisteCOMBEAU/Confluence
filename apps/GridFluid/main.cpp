@@ -23,12 +23,9 @@ namespace
     constexpr ivec2 kWindowSize      = { 1280, 800 };
     constexpr int   kGridSizes[]     = { 64, 128, 256, 512 };
     constexpr char const* kGridNames = "64\0" "128\0" "256\0" "512\0";
-    constexpr int   kMaxStepsPerFrame = 4;    // évite la spirale de la mort si un pas dépasse le budget
+    constexpr int   kMaxStepsPerFrame = 4;    
     constexpr float kTimingSmoothing  = 0.05f;
 
-    // Parallélisme par défaut : chaque Run paie un coût fixe par bande (tâche, file, barrière) et un pas fait
-    // ~200 Run. Avec tous les cœurs logiques × 4 bandes, ce coût dépasse le calcul jusqu'à N = 256 ; 4 threads
-    // et 1 bande par thread est le meilleur compromis mesuré pour les grilles de l'app.
     constexpr int kDefaultThreads        = 4;
     constexpr int kDefaultBandsPerThread = 1;
 
@@ -43,12 +40,12 @@ namespace
         float        dt            = 0.1f;    // temps simulé par pas
         float        stepsPerSec   = 60.0f;   // cadence réelle de l'horloge
         SolverParams solver        = {};
-        bool         parallel      = true;
+        bool         parallel      = false;
         int          threads       = std::min(kDefaultThreads, HardwareThreads());
         int          bandsPerThread = kDefaultBandsPerThread;
         float        force         = 5.0f;
-        float        source        = 100.0f;
-        int          brushRadius   = 2;
+        float        source        = 80.0f;
+        int          brushRadius   = 1;
         bool         paused        = false;
         bool         showVelocity  = false;
 
@@ -197,6 +194,7 @@ namespace
             Image const image = { m_pixels.data(), _cellsPerSide, _cellsPerSide, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
             m_texture = LoadTextureFromImage(image);
             SetTextureFilter(m_texture, TEXTURE_FILTER_BILINEAR);
+            SetTextureWrap(m_texture, TEXTURE_WRAP_CLAMP);
         }
 
         void Upload(FluidGrid const& _grid)

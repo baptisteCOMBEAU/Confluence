@@ -37,7 +37,7 @@ struct FluidGrid
     // Somme densité des cellules
     double TotalDensity() const;
 
-    // État courant.
+    // Current
     std::vector<float> u, v, dens;
     // Sources
     std::vector<float> u0, v0, dens0;

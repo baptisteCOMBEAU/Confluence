@@ -9,7 +9,6 @@
 #include <raylib.h>
 
 #include "core/Types.h"
-#include "core/Version.h"
 #include "particle-sim/Solver.h"
 #include "render/Draw.h"
 #include "render/ImGuiLayer.h"

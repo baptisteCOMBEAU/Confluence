@@ -2,6 +2,7 @@
 #define CONFLUENCE_PARTICLE_SOLVER_H
 #include <algorithm>
 #include <cstdint>
+#include <random>
 #include <utility>
 #include <vector>
 
@@ -11,6 +12,13 @@
 
 namespace ParticleSim
 {
+    struct Interaction
+    {
+        float strength = 0.0f;
+        float radius = 1.0f;
+        vec2 pos = vec2(0.0f, 0.0f);
+    };
+    
     struct Bounds
     {
         vec2 min = { -50.0f, -50.0f };
@@ -32,8 +40,8 @@ namespace ParticleSim
         void ResolveBoundsCollisions();
 
         void UpdateSpatialLookup();
-        void SimulationStep(float _dt);
-
+        void Update(float _dt);
+        
         // Call UpdateSpatialLookup after to maintain integrity
         void SetSmoothingRadius(float _radius) { m_smoothingRadius = glm::max(_radius, 0.01f); }
         float GetSmoothingRadius() const { return m_smoothingRadius; }
@@ -41,6 +49,9 @@ namespace ParticleSim
         float GetTargetDensity() const { return m_targetDensity; }
         void SetPressureMultiplier(float _p) { m_pressureMultiplier = _p; }
         float GetPressureMultiplier() const { return m_pressureMultiplier; }
+        void SetGravity(float _gravity) { m_gravity = _gravity; }
+        float GetGravity() const { return m_gravity; }
+        void SetInteraction(Interaction const& _interaction) { m_interaction = _interaction; }
         
         uint32_t CellKey(ivec2 _cell) const { return GetKeyFromHash(HashCell(_cell), static_cast<uint32_t>(m_spatialLookup.size())); }
 
@@ -51,7 +62,8 @@ namespace ParticleSim
         void ForEachInRadius(vec2 _pos, Func&& _func) const;
         
         float DensityAt(vec2 _pos) const;
-        vec2 PressureForceAt(int _index) const;
+        vec2 PressureForceAt(int _index);
+        vec2 ExternalAcceleration(vec2 _pos, vec2 _vel) const;
 
         std::vector<vec2> const& Positions() const { return m_positions; }
         std::vector<float> const& Densities() const { return m_densities; }
@@ -60,13 +72,18 @@ namespace ParticleSim
 
     private:
         void ClampToBounds(vec2& _p, vec2& _v) const;
+        
+        void SimulationStep(float _dt);
 
         std::vector<vec2> m_positions;
+        std::vector<vec2> m_predictedPositions;
         std::vector<float> m_densities;
         std::vector<vec2> m_velocities;
         
         float m_targetDensity = 1.0f;
         float m_pressureMultiplier = 1.0f;
+        float m_gravity = 0.0f;
+        Interaction m_interaction;
         
         Bounds m_bounds;
 

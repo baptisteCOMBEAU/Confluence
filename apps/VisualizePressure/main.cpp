@@ -41,6 +41,7 @@ struct Settings
     int   texelsPerUnit       = 10; // density texture resolution
     
     bool  isPaused = true;
+    float gravity = 0.0f;
 
     bool operator==(Settings const&) const = default;
 };
@@ -141,8 +142,11 @@ static bool DrawPanel(Settings& _s, ParticleSim::Solver& _solver)
     if (ImGui::DragFloat("Target Density", &_s.targetDensity, 0.001f, 0.001f, 1.000f, "%.3f"))
         _solver.SetTargetDensity(_s.targetDensity);
     if (ImGui::DragFloat("Pressure Multiplier", &_s.pressureMultiplier, 1.0f, 0.1f, 500.0f, "%1f"))
-        _solver.SetPressureMultiplier(_s.pressureMultiplier);
+        _solver.SetPressureMultiplier(_s.pressureMultiplier * 1000);
     ImGui::DragInt("Texels Per Unit", &_s.texelsPerUnit, 0.1f, 1, 16);
+    
+    if (ImGui::DragFloat("Gravity", &_s.gravity, 0.1f, -5.0f, 5.0f, "%.1f"))
+        _solver.SetGravity(_s.gravity * 10.0f);
     
     if (_s.isPaused)
         _s.isPaused = !ImGui::Button("Run");
@@ -172,6 +176,8 @@ int main()
 
     float accumulator = 0.0f;
     
+    solver.UpdateSpatialLookup();
+    
     while (!window.ShouldClose())
     {
         ImGuiLayer::BeginFrame();
@@ -179,16 +185,14 @@ int main()
             Rebuild(solver, settings);
 
         solver.SetSmoothingRadius(settings.smoothingRadius);
-        solver.UpdateSpatialLookup();
-
         
         if (settings.isPaused == false)
         {
             accumulator += GetFrameTime();  
-            while (accumulator >= 0.066f)
+            while (accumulator >= 0.016f)
             {
-                solver.SimulationStep(0.066f);
-                accumulator -= 0.066f;
+                solver.Update(0.016f);
+                accumulator -= 0.016f;
             }
             textureDirty = true;
         }

@@ -2,9 +2,24 @@
 #define FLUID_GRID_H_INCLUDED
 
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 #include "core/Types.h"
+
+enum ObstacleNeighbour : std::uint8_t
+{
+    FluidLeft  = 1 << 0,
+    FluidRight = 1 << 1,
+    FluidDown  = 1 << 2,
+    FluidUp    = 1 << 3,
+};
+
+struct ObstacleCell
+{
+    std::size_t  idx;
+    std::uint8_t fluidMask;
+};
 
 struct FluidGrid
 {
@@ -34,8 +49,21 @@ struct FluidGrid
     void AddDensitySource(int _i, int _j, float _amount);
     void AddVelocitySource(int _i, int _j, vec2 _velocity);
 
-    // Somme densité des cellules
+    // Somme densité des cellules fluides
     double TotalDensity() const;
+
+    void SetSolid(int _i, int _j, bool _solid);
+    void AddSolidRect(int _i0, int _j0, int _i1, int _j1);
+    void AddSolidCircle(vec2 _center, float _radius);      
+    void ClearObstacles();
+
+    bool IsSolid(int _i, int _j) const { return m_solid[Index(_i, _j)] != 0; }
+    bool IsSolid(std::size_t _idx) const { return m_solid[_idx] != 0; }
+    std::vector<std::uint8_t> const& SolidMask() const { return m_solid; }
+
+    void UpdateObstacles();
+    std::vector<ObstacleCell> const& ObstacleCells() const { return m_obstacleCells; }
+    int ThinObstacleCellCount() const { return m_thinObstacleCount; }
 
     // Current
     std::vector<float> u, v, dens;
@@ -45,7 +73,14 @@ struct FluidGrid
     std::vector<float> scratch;
 
 private:
+    bool IsFluid(int _i, int _j) const { return IsInterior(_i, _j) && m_solid[Index(_i, _j)] == 0; }
+
     int m_cellsPerSide;
+
+    std::vector<std::uint8_t> m_solid;
+    std::vector<ObstacleCell> m_obstacleCells; 
+    int  m_thinObstacleCount = 0;
+    bool m_obstaclesDirty = false;
 };
 
 #endif // !FLUID_GRID_H_INCLUDED

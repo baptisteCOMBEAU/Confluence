@@ -23,7 +23,6 @@ public:
     void Run(int _rowCount, Kernel const& _kernel);
 
     int BandCount() const { return m_bandCount; }
-    bool IsParallel() const { return m_pool != nullptr; }
 
     // Bornes [begin, end[ de _band sur les lignes [1, _rowCount]
     static void BandRows(int _rowCount, int _bandCount, int _band, int& _rowBegin, int& _rowEnd);

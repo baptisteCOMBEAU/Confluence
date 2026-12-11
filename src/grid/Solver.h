@@ -63,7 +63,11 @@ private:
 
     void Fill(FluidGrid const& _grid, std::vector<float>& _x, float _value);
 
+    // Obstacles puis bords extérieurs
     static void SetBoundary(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x);
+
+    // Réécrit les cellules solides à partir de leurs voisines fluides
+    static void SetObstacleBoundary(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x);
 
     BandDispatcher& m_dispatcher;
 };

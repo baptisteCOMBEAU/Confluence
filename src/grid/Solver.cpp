@@ -36,6 +36,8 @@ Solver::Solver(BandDispatcher& _dispatcher) : m_dispatcher(_dispatcher)
 
 void Solver::Step(FluidGrid& _grid, SolverParams const& _params, float _dt)
 {
+    _grid.UpdateObstacles();
+
     VelocityStep(_grid, _params, _dt);
     DensityStep(_grid, _params, _dt);
 
@@ -47,6 +49,8 @@ void Solver::Step(FluidGrid& _grid, SolverParams const& _params, float _dt)
 
 void Solver::Project(FluidGrid& _grid, SolverParams const& _params)
 {
+    _grid.UpdateObstacles();
+
     Project(_grid, _params, _grid.u, _grid.v, _grid.u0, _grid.v0);
 }
 
@@ -65,6 +69,12 @@ float Solver::MaxDivergence(FluidGrid const& _grid, int _margin)
     {
         for (int i = first; i <= last; ++i)
         {
+            // La différence centrée lirait la réflexion, pas le fluide
+            bool const nearSolid = _grid.IsSolid(i, j) || _grid.IsSolid(i - 1, j) || _grid.IsSolid(i + 1, j)
+                                || _grid.IsSolid(i, j - 1) || _grid.IsSolid(i, j + 1);
+            if (nearSolid)
+                continue;
+
             float const div = divergenceScale * CentralDifferenceSum(_grid, _grid.u.data(), _grid.v.data(), i, j);
             maxDiv = std::max(maxDiv, std::abs(div));
         }
@@ -281,6 +291,7 @@ void Solver::LinearSolve(FluidGrid& _grid, SolverParams const& _params, Boundary
         else
         {
             float* x = _x.data();
+            std::uint8_t const* solid = _grid.SolidMask().data();
 
             // Une couleur ne lit que l'autre couleur
             for (int color = 0; color < 2; ++color)
@@ -294,6 +305,11 @@ void Solver::LinearSolve(FluidGrid& _grid, SolverParams const& _params, Boundary
                         for (int i = firstColumn; i <= n; i += 2)
                         {
                             std::size_t const idx = _grid.Index(i, j);
+
+                            // En place : une valeur fausse ici serait lue par l'autre couleur
+                            if (solid[idx] != 0)
+                                continue;
+
                             x[idx] = relax(x, x0, idx);
                         }
                     }
@@ -323,8 +339,57 @@ void Solver::Fill(FluidGrid const& _grid, std::vector<float>& _x, float _value)
     std::fill(bottomGhostRow, bottomGhostRow + stride, _value);
 }
 
+void Solver::SetObstacleBoundary(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x)
+{
+    std::size_t const stride = static_cast<std::size_t>(_grid.Stride());
+    float* x = _x.data();
+
+    for (ObstacleCell const& cell : _grid.ObstacleCells())
+    {
+        std::size_t const idx = cell.idx;
+
+        // Cellule enfouie : Jacobi / Advect y ont écrit n'importe quoi, et l'advection peut la lire en diagonale
+        if (cell.fluidMask == 0)
+        {
+            x[idx] = 0.0f;
+            continue;
+        }
+
+        bool const left  = (cell.fluidMask & FluidLeft) != 0;
+        bool const right = (cell.fluidMask & FluidRight) != 0;
+        bool const down  = (cell.fluidMask & FluidDown) != 0;
+        bool const up    = (cell.fluidMask & FluidUp) != 0;
+
+        float const sumH = (left ? x[idx - 1] : 0.0f) + (right ? x[idx + 1] : 0.0f);
+        float const sumV = (down ? x[idx - stride] : 0.0f) + (up ? x[idx + stride] : 0.0f);
+
+        float const countH = static_cast<float>(left) + static_cast<float>(right);
+        float const countV = static_cast<float>(down) + static_cast<float>(up);
+
+        switch (_b)
+        {
+        case Boundary::Scalar:
+            // Neumann approché : moyenne des voisines fluides
+            x[idx] = (sumH + sumV) / (countH + countV);
+            break;
+
+        case Boundary::VelocityX:
+            // u est normale aux parois verticales (voisines gauche / droite) : inversée, sinon tangentielle : copiée
+            x[idx] = countH > 0.0f ? -sumH / countH : sumV / countV;
+            break;
+
+        case Boundary::VelocityY:
+            x[idx] = countV > 0.0f ? -sumV / countV : sumH / countH;
+            break;
+        }
+    }
+}
+
 void Solver::SetBoundary(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x)
 {
+    // Obstacles d'abord : ils ne lisent que du fluide, et les fantômes copient ensuite des valeurs à jour
+    SetObstacleBoundary(_grid, _b, _x);
+
     int const n = _grid.CellsPerSide();
     float const signX = _b == Boundary::VelocityX ? -1.0f : 1.0f;
     float const signY = _b == Boundary::VelocityY ? -1.0f : 1.0f;

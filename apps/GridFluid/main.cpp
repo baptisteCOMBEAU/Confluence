@@ -333,7 +333,7 @@ int main()
             context.Rebuild(config);
 
         Viewport const view = ComputeViewport();
-        // En pause, aucun pas ne consomme les sources : on n'en accumule pas (injection massive à la reprise).
+        // En pause on n'accumule pas
         if (!config.paused)
             ApplyMouseInput(*grid, config, view);
 

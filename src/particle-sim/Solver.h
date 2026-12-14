@@ -72,6 +72,7 @@ namespace ParticleSim
 
     private:
         void ClampToBounds(vec2& _p, vec2& _v) const;
+        vec2 ClampVelocity(vec2 _vel) const;
         
         void SimulationStep(float _dt);
 
@@ -83,6 +84,7 @@ namespace ParticleSim
         float m_targetDensity = 1.0f;
         float m_pressureMultiplier = 1.0f;
         float m_gravity = 0.0f;
+        float m_currentMaxVelocity = 1.0f;
         Interaction m_interaction;
         
         Bounds m_bounds;
@@ -135,7 +137,7 @@ namespace ParticleSim
 
         ForEachCandidate(_pos, [&](uint32_t _index)
         {
-            vec2 const d = vec2(m_positions[_index]) - _pos;
+            vec2 const d = vec2(m_predictedPositions[_index]) - _pos;
             if (glm::dot(d, d) <= radiusSq)
                 _func(_index);
         });

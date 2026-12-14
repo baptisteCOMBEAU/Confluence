@@ -73,6 +73,16 @@ void ParticleSim::Solver::ClampToBounds(vec2& _p, vec2& _v) const
     }
 }
 
+vec2 ParticleSim::Solver::ClampVelocity(vec2 _vel) const
+{
+    float l = glm::length(_vel);
+    if (l < m_currentMaxVelocity)
+        return _vel;
+    
+    float ratio = m_currentMaxVelocity / l;
+    return _vel * ratio;
+}
+
 float ParticleSim::Solver::DensityAt(vec2 _pos) const
 {
     constexpr float mass = 1.0f;
@@ -151,6 +161,8 @@ void ParticleSim::Solver::Update(float _dt)
     constexpr float kMaxFrameDt = 1.0f / 30.0f;
 
     float const dt = std::min(_dt, kMaxFrameDt) / kSubsteps;
+    m_currentMaxVelocity = 0.25f * m_smoothingRadius / dt;
+    
     for (int s = 0; s < kSubsteps; ++s)
         SimulationStep(dt);
 }
@@ -175,7 +187,7 @@ vec2 ParticleSim::Solver::ExternalAcceleration(vec2 _pos, vec2 _vel) const
     // Gravity fades out near the cursor, so grabbed fluid can be lifted
     float const gravityWeight = 1.0f - centreT * glm::clamp(m_interaction.strength / 10.0f, 0.0f, 1.0f);
 
-    vec2 accel = gravityAccel * gravityWeight + dirToCentre * centreT * m_interaction.strength;
+    vec2 accel = gravityAccel * gravityWeight + dirToCentre * centreT * m_interaction.strength * 500.0f;
     accel -= _vel * centreT; // damps velocity inside the radius, for push AND pull
     return accel;
 }
@@ -188,17 +200,7 @@ void ParticleSim::Solver::SimulationStep(float _dt)
     m_pool.ParallelFor(0, m_positions.size(), [&](std::size_t i)
     {
         m_velocities[i] += ExternalAcceleration(m_positions[i], m_velocities[i]) * _dt;
-        
-        if (m_interaction.strength != 0.0f)
-        {
-            vec2 const offset = m_interaction.pos - m_positions[i];
-            float const dst = glm::length(offset);
-            if (dst < m_interaction.radius && dst > 1e-6f)
-            {
-                float const falloff = 1.0f - dst / m_interaction.radius;
-                m_velocities[i] += (offset / dst) * m_interaction.strength * 500.0f * falloff * _dt;
-            }
-        }
+        m_velocities[i] = ClampVelocity(m_velocities[i]);
         
         m_predictedPositions[i] = m_positions[i] + m_velocities[i] * _dt;
     });
@@ -223,6 +225,7 @@ void ParticleSim::Solver::SimulationStep(float _dt)
         vec2 pressureForce = PressureForceAt(i);
         vec2 acceleration = pressureForce / m_densities[i];
         m_velocities[i] += acceleration * _dt ;
+        m_velocities[i] = ClampVelocity(m_velocities[i]);
     });
     
     // // Update Positions with their current velocities and resolve bound collisions

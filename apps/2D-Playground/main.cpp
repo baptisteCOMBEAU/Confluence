@@ -44,7 +44,7 @@ struct Settings
 Color SpeedToColor(vec2 vel)
 {
     float speed = glm::length(vel);
-    float t = 1.0f - expf(-speed / 10.0f);
+    float t = 1.0f - expf(-speed / 15.0f);
 
     // Smootherstep (C2-continuous): eases in and out with no visible kinks
     t = t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);

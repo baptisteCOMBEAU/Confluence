@@ -11,15 +11,17 @@ FluidGrid::FluidGrid(int _cellsPerSide) : m_cellsPerSide(_cellsPerSide)
 
     std::size_t const count = CellCount();
 
-    for (std::vector<float>* field : { &u, &v, &dens, &u0, &v0, &dens0, &scratch })
+    for (std::vector<float>* field : { &u, &v, &dens, &u0, &v0, &dens0, &scratch, &p, &div })
         field->assign(count, 0.0f);
 
     m_solid.assign(count, 0);
+    m_fluidBoundaryRowStart.assign(static_cast<std::size_t>(_cellsPerSide) + 2, 0);
+    m_solidDistance.assign(count, 255);
 }
 
 void FluidGrid::Clear()
 {
-    for (std::vector<float>* field : { &u, &v, &dens, &u0, &v0, &dens0, &scratch })
+    for (std::vector<float>* field : { &u, &v, &dens, &u0, &v0, &dens0, &scratch, &p, &div })
         std::fill(field->begin(), field->end(), 0.0f);
 }
 
@@ -140,7 +142,7 @@ void FluidGrid::AddSolidCircle(vec2 _center, float _radius)
                     continue;
 
                 bool const hasHorizontal = disk[localIndex(i - 1, j)] || disk[localIndex(i + 1, j)];
-                bool const hasVertical = disk[localIndex(i, j - 1)] || disk[localIndex(i, j + 1)];
+                bool const hasVertical = disk[localIndex(i, j - 1)] ||  disk[localIndex(i, j + 1)];
 
                 if (hasHorizontal == false || hasVertical == false)
                 {
@@ -191,7 +193,7 @@ int FluidGrid::RemoveThinObstacles()
 {
     int removed = 0;
 
-    // Retirer une cellule peut en amincir une voisine : on recommence jusqu'� stabilit�
+    // Retirer une cellule peut en amincir une voisine : on recommence jusqu'à stabilité
     for (bool changed = true; changed;)
     {
         changed = false;
@@ -239,7 +241,49 @@ void FluidGrid::CopyObstaclesFrom(FluidGrid const& _source)
         }
     }
 
+    // Un sous-échantillonnage peut produire des parois d'une cellule
     RemoveThinObstacles();
+}
+
+void FluidGrid::UpdateSolidDistance()
+{
+    // Chanfrein à 8 voisines (coût 1) = distance de Tchebychev, en deux balayages
+    std::fill(m_solidDistance.begin(), m_solidDistance.end(), static_cast<std::uint8_t>(255));
+
+    for (int j = 1; j <= m_cellsPerSide; ++j)
+        for (int i = 1; i <= m_cellsPerSide; ++i)
+            if (IsSolid(i, j))
+                m_solidDistance[Index(i, j)] = 0;
+
+    // Les fantômes restent à 255 : ils ne réduisent jamais la distance
+    auto relax = [this](std::uint8_t& _d, int _i, int _j) {
+        std::uint8_t const nb = m_solidDistance[Index(_i, _j)];
+        if (nb < 255 && nb + 1 < _d)
+            _d = static_cast<std::uint8_t>(nb + 1);
+    };
+
+    for (int j = 1; j <= m_cellsPerSide; ++j)
+    {
+        for (int i = 1; i <= m_cellsPerSide; ++i)
+        {
+            std::uint8_t& d = m_solidDistance[Index(i, j)];
+            relax(d, i - 1, j);
+            relax(d, i - 1, j - 1);
+            relax(d, i, j - 1);
+            relax(d, i + 1, j - 1);
+        }
+    }
+    for (int j = m_cellsPerSide; j >= 1; --j)
+    {
+        for (int i = m_cellsPerSide; i >= 1; --i)
+        {
+            std::uint8_t& d = m_solidDistance[Index(i, j)];
+            relax(d, i + 1, j);
+            relax(d, i + 1, j + 1);
+            relax(d, i, j + 1);
+            relax(d, i - 1, j + 1);
+        }
+    }
 }
 
 void FluidGrid::ClearObstacles()
@@ -265,7 +309,7 @@ void FluidGrid::UpdateObstacles()
             if (m_solid[idx] == 0)
                 continue;
 
-            for (std::vector<float>* field : { &u, &v, &dens, &u0, &v0, &dens0, &scratch })
+            for (std::vector<float>* field : { &u, &v, &dens, &u0, &v0, &dens0, &scratch, &p, &div })
                 (*field)[idx] = 0.0f;
 
             std::uint8_t mask = 0;
@@ -283,6 +327,28 @@ void FluidGrid::UpdateObstacles()
             m_obstacleCells.push_back({ idx, mask });
         }
     }
+
+    // Cellules fluides au contact d'un obstacle, ligne par ligne
+    m_fluidBoundaryCells.clear();
+    m_fluidBoundaryRowStart.assign(static_cast<std::size_t>(m_cellsPerSide) + 2, 0);
+
+    for (int j = 1; j <= m_cellsPerSide; ++j)
+    {
+        m_fluidBoundaryRowStart[static_cast<std::size_t>(j)] = m_fluidBoundaryCells.size();
+
+        for (int i = 1; i <= m_cellsPerSide; ++i)
+        {
+            if (IsSolid(i, j))
+                continue;
+
+            // Les fantômes ne sont jamais solides : pas de test de bornes nécessaire
+            if (IsSolid(i - 1, j) || IsSolid(i + 1, j) || IsSolid(i, j - 1) || IsSolid(i, j + 1))
+                m_fluidBoundaryCells.push_back(Index(i, j));
+        }
+    }
+    m_fluidBoundaryRowStart[static_cast<std::size_t>(m_cellsPerSide) + 1] = m_fluidBoundaryCells.size();
+
+    UpdateSolidDistance();
 
     m_obstaclesDirty = false;
 }

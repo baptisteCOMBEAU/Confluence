@@ -37,9 +37,10 @@ public:
     // Consomme les sources
     void Step(FluidGrid& _grid, SolverParams const& _params, float _dt);
 
-    // Rend (u, v) à divergence nulle. Utilise u0 / v0 comme tampons
+    // Rend (u, v) à divergence nulle. Utilise p / div : les sources (u0, v0) ne sont pas touchées.
+    // Le solveur part de la pression courante (grid.p) : la remettre à zéro pour un départ à froid
     void Project(FluidGrid& _grid, SolverParams const& _params);
-     
+
     // Renvoie la divergence maximale sur l'intérieur de la grille + marge
     static float MaxDivergence(FluidGrid const& _grid, int _margin = 0);
 
@@ -47,24 +48,37 @@ private:
     void VelocityStep(FluidGrid& _grid, SolverParams const& _params, float _dt);
     void DensityStep(FluidGrid& _grid, SolverParams const& _params, float _dt);
 
+    // u += dt * u0 et v += dt * v0 en une seule synchronisation
+    void AddVelocitySources(FluidGrid& _grid, float _dt);
     void AddSource(FluidGrid const& _grid, std::vector<float>& _x, std::vector<float> const& _source, float _dt);
 
     void Diffuse(FluidGrid& _grid, SolverParams const& _params, Boundary _b, std::vector<float>& _x,
                  std::vector<float> const& _x0, float _coefficient, float _dt);
 
+    // Advecte u0 / v0 par eux-mêmes vers u / v : une seule remontée de caractéristique pour les deux
+    void AdvectVelocity(FluidGrid& _grid, float _dt);
+
     void Advect(FluidGrid const& _grid, Boundary _b, std::vector<float>& _d, std::vector<float> const& _d0,
                 std::vector<float> const& _u, std::vector<float> const& _v, float _dt);
 
-    void Project(FluidGrid& _grid, SolverParams const& _params, std::vector<float>& _u, std::vector<float>& _v,
-                 std::vector<float>& _p, std::vector<float>& _div);
+    // Projection de (grid.u, grid.v), pression dans grid.p
+    void ProjectVelocity(FluidGrid& _grid, SolverParams const& _params);
 
+    // Poisson pour la pression : Neumann exact aux obstacles (voisines solides ignorées)
+    void SolvePressure(FluidGrid& _grid, SolverParams const& _params);
+
+    // Diffusion implicite : (1 + 4a) x - a * somme des voisines = x0
     void LinearSolve(FluidGrid& _grid, SolverParams const& _params, Boundary _b, std::vector<float>& _x,
                      std::vector<float> const& _x0, float _a, float _c);
 
-    void Fill(FluidGrid const& _grid, std::vector<float>& _x, float _value);
+    // Remet u0, v0 et dens0 à zéro en une seule synchronisation
+    void ClearSources(FluidGrid& _grid);
 
     // Obstacles puis bords extérieurs
     static void SetBoundary(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x);
+
+    // Bords extérieurs seulement (fantômes et coins)
+    static void SetOuterBoundary(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x);
 
     // Réécrit les cellules solides à partir de leurs voisines fluides
     static void SetObstacleBoundary(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x);

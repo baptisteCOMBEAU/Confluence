@@ -14,7 +14,7 @@ namespace ParticleSim
     {
         // float scale = 6 / (glm::pi<float>() * glm::pow(_radius, 4.0f));
         float value = glm::max(0.0f, _radius - _dst);
-        return value * value * value * _scale;
+        return value * value * _scale;
     }
     
     inline float SmoothingKernelDerivative(float _radius, float _dst, float _scale)
@@ -24,7 +24,7 @@ namespace ParticleSim
     
         // float scale = -12.f / (glm::pi<float>() * glm::pow(_radius, 4.0f));
         float value = _radius - _dst;
-        return -3.0f * value * value * _scale;
+        return value * _scale;
     }
     
     inline float ViscosityKernel(float _radius, float _dst, float _scale)

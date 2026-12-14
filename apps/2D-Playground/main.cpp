@@ -39,20 +39,43 @@ struct Settings
     
     bool  isPaused = true;
     float gravity = 0.0f;
+    float maxVelocity = 25.0f;
 
     bool operator==(Settings const&) const = default;
 };
 
-Color SpeedToColor(vec2 vel)
+struct ColourStop { float t; Color c; };
+
+// Approximate "fluid" ramp: slow = deep blue, fast = red.
+// If you have the original gradient, copy its stop colours from the Unity inspector.
+constexpr ColourStop kRamp[] = {
+    { 0.00f, {  20,  50, 200, 255 } },   // deep blue
+    { 0.35f, {  60, 170, 240, 255 } },   // light blue
+    { 0.55f, { 240, 240, 200, 255 } },   // pale yellow/white
+    { 0.75f, { 250, 150,  40, 255 } },   // orange
+    { 1.00f, { 230,  40,  30, 255 } },   // red
+};
+
+Color SpeedToColor(vec2 vel, Settings& _settings)
 {
-    float speed = glm::length(vel);
-    float t = 1.0f - expf(-speed / 15.0f);
+    float const t = glm::clamp(glm::length(vel) / _settings.maxVelocity, 0.0f, 1.0f);   // = saturate(speed / velocityMax)
 
-    // Smootherstep (C2-continuous): eases in and out with no visible kinks
-    t = t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
-
-    float hue = 240.0f * (1.0f - t);   // 240 = blue, 120 = green, 0 = red
-    return ColorFromHSV(hue, 1.0f, 1.0f);
+    // Linear interpolation between the two surrounding stops, like a linear-clamp texture sample
+    for (std::size_t i = 1; i < std::size(kRamp); ++i)
+    {
+        if (t <= kRamp[i].t)
+        {
+            ColourStop const& a = kRamp[i - 1];
+            ColourStop const& b = kRamp[i];
+            float const k = (t - a.t) / (b.t - a.t);
+            return {
+                static_cast<unsigned char>(a.c.r + (b.c.r - a.c.r) * k),
+                static_cast<unsigned char>(a.c.g + (b.c.g - a.c.g) * k),
+                static_cast<unsigned char>(a.c.b + (b.c.b - a.c.b) * k),
+                255 };
+        }
+    }
+    return kRamp[std::size(kRamp) - 1].c;
 }
 
 static vec2 ToScreen(vec2 _world)
@@ -126,6 +149,7 @@ static bool DrawPanel(Settings& _s, ParticleSim::Solver& _solver)
     
     if (ImGui::DragFloat("Gravity", &_s.gravity, 0.1f, -5.0f, 5.0f, "%.1f"))
         _solver.SetGravity(_s.gravity * 10.0f);
+    ImGui::DragFloat("Max velocity", &_s.maxVelocity, 1.0f, 1.0f, 100.0f, "%.1f u");
     
     if (_s.isPaused)
         _s.isPaused = !ImGui::Button("Run");
@@ -195,7 +219,7 @@ int main()
         {
             vec2 pos = positions[i];
             vec2 vel = velocities[i];
-            Draw::Circle(ToScreen(pos), kParticleRadius, SpeedToColor(vel));
+            Draw::Circle(ToScreen(pos), kParticleRadius, SpeedToColor(vel, settings));
         }
 
         Draw::CircleWF(mousePS, settings.influenceRadius * kPixelsPerUnit, WHITE, 2.0f);

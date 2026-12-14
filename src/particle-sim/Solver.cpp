@@ -202,6 +202,7 @@ void ParticleSim::Solver::SetSmoothingRadius(float _radius)
     
     m_smoothingScale            =   6.0f / (glm::pi<float>() * glm::pow(_radius, 4.0f));
     m_smoothingDerivativeScale  = - 12.f / (glm::pi<float>() * glm::pow(_radius, 4.0f));
+    m_viscosityScale            =   4.0f / (glm::pi<float>() * glm::pow(_radius, 8.0f));
     m_nearDensityScale          =   10.0f / (glm::pi<float>() * glm::pow(_radius, 5.0f)); 
     m_nearPressureScale         = - 30.f / (glm::pi<float>() * glm::pow(_radius, 5.0f));
 }

@@ -95,6 +95,7 @@ namespace ParticleSim
         
         float m_smoothingScale = 1.0f;
         float m_smoothingDerivativeScale = 1.0f;
+        float m_viscosityScale = 1.0f;
         float m_nearDensityScale = 1.0f;
         float m_nearPressureScale = 1.0f;
         

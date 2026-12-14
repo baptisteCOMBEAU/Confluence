@@ -14,6 +14,7 @@ target_link_libraries(ConfluenceCore PUBLIC glm::glm PUBLIC Threads::Threads)
 
 target_compile_definitions(ConfluenceCore
     PUBLIC  CONFLUENCE_DEBUG_BUILD=$<IF:$<CONFIG:Debug>,1,0>
-    PRIVATE CONFLUENCE_VERSION="${PROJECT_VERSION}")
+    PRIVATE CONFLUENCE_VERSION="${PROJECT_VERSION}"
+    PUBLIC GLM_ENABLE_EXPERIMENTAL=1)
 
 confluence_set_warnings(ConfluenceCore)

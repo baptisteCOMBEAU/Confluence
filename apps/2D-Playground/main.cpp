@@ -33,9 +33,9 @@ struct Settings
     float influenceStrength = 2.5f;
     
     float targetDensity       = 1.9f;
-    float viscosity           = 0.25f;
-    float pressureMultiplier  = 30.0f;
-    float nearPressureMultiplier = 1.0f;
+    float viscosity           = 0.15f;
+    float pressureMultiplier  = 50.0f;
+    float nearPressureMultiplier = 0.1f;
     
     bool  isPaused = true;
     float gravity = 0.0f;
@@ -90,6 +90,8 @@ static void Rebuild(ParticleSim::Solver& _solver, Settings const& _s)
     _solver.SetBounds({ -half, half });
     _solver.AddParticles(particles);
     _solver.SetPressureMultiplier(_s.pressureMultiplier * 1000);
+    _solver.SetNearPressureMultiplier(_s.nearPressureMultiplier * 500.0f);
+    _solver.SetViscosity(_s.viscosity);
     _solver.SetSmoothingRadius(_s.smoothingRadius);
     _solver.SetTargetDensity(_s.targetDensity);
 }
@@ -115,8 +117,8 @@ static bool DrawPanel(Settings& _s, ParticleSim::Solver& _solver)
         _solver.SetViscosity(_s.viscosity);
     if (ImGui::DragFloat("Pressure Multiplier", &_s.pressureMultiplier, 1.0f, 0.1f, 500.0f, "%1f"))
         _solver.SetPressureMultiplier(_s.pressureMultiplier * 1000);
-    if (ImGui::DragFloat("Near Pressure Multiplier", &_s.nearPressureMultiplier, 1.0f, 0.1f, 500.0f, "%1f"))
-        _solver.SetNearPressureMultiplier(_s.nearPressureMultiplier);
+    if (ImGui::DragFloat("Near Pressure Multiplier", &_s.nearPressureMultiplier, 0.1f, 0.1f, 500.0f, "%1f"))
+        _solver.SetNearPressureMultiplier(_s.nearPressureMultiplier * 500.0f);
     
     float avg = 0.0f;
     for (float d : _solver.Densities()) avg += d;
@@ -148,6 +150,7 @@ int main()
     Rebuild(solver, settings);
 
     float accumulator = 0.0f;
+    constexpr float kMaxFrameDt = 1.0f / 30.0f;
     
     while (!window.ShouldClose())
     {
@@ -174,6 +177,7 @@ int main()
             solver.SetInteraction(interaction);
             
             accumulator += GetFrameTime();  
+            accumulator = glm::clamp(accumulator, 0.0f, kMaxFrameDt);
             while (accumulator >= 0.016f)
             {
                 solver.Update(0.016f);

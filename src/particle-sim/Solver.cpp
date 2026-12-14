@@ -1,6 +1,7 @@
 ﻿#include "Solver.h"
 
 #include <algorithm>
+#include <glm/gtx/norm.hpp>
 
 void ParticleSim::Solver::Init(std::size_t _count)
 {
@@ -99,7 +100,7 @@ float ParticleSim::Solver::DensityAt(vec2 _pos) const
     ForEachInRadius(_pos, [&](uint32_t _index)
     {
         float const dst = glm::distance(vec2(m_positions[_index]), _pos);
-        density += SmoothingInfluence(m_smoothingRadius, dst) * mass;
+        density += SmoothingKernel(m_smoothingRadius, dst, m_smoothingScale) * mass;
     });
 
     return density;
@@ -125,8 +126,8 @@ vec2 ParticleSim::Solver::PressureForceAt(int _index)
         else
             dir = (m_predictedPositions[i] - pos) / dst;
         
-        float slope = SmoothingInfluenceDerivative(m_smoothingRadius, dst);
-        float nearSlope = NearPressureDerivative(m_smoothingRadius, dst, m_nearPressureScale);
+        float slope = SmoothingKernelDerivative(m_smoothingRadius, dst, m_smoothingDerivativeScale);
+        float nearSlope = NearPressureDerivativeKernel(m_smoothingRadius, dst, m_nearPressureScale);
         std::pair<float, float> forces = CalculateSharedPressureForce(_index, i);
         
         pressureForce += forces.first * dir * slope * mass / m_densities[i];
@@ -145,7 +146,7 @@ vec2 ParticleSim::Solver::ViscosityForceAt(int _index)
     {
         vec2 oPos = m_predictedPositions[i];
         float dst = glm::distance(pos, oPos);
-        float influence = ViscosityInfluence(m_smoothingRadius, dst);
+        float influence = ViscosityKernel(m_smoothingRadius, dst, m_smoothingScale);
         viscosityForce += (m_velocities[i] - m_velocities[_index]) * influence;
     });
     
@@ -184,21 +185,25 @@ void ParticleSim::Solver::UpdateSpatialLookup()
 
 void ParticleSim::Solver::Update(float _dt)
 {
-    constexpr int   kSubsteps = 4;
-    constexpr float kMaxFrameDt = 1.0f / 30.0f;
+    float const c        = std::sqrt(m_pressureMultiplier);   // speed of sound
+    float const dtMax    = 0.4f * m_smoothingRadius / std::max(c, m_recordedMaxVelocity);
 
-    float const dt = std::min(_dt, kMaxFrameDt) / kSubsteps;
+    int const substeps = std::clamp(int(std::ceil(_dt / dtMax)), 1, 32);
+    float const dt = _dt / substeps;
     m_currentMaxVelocity = 0.25f * m_smoothingRadius / dt;
     
-    for (int s = 0; s < kSubsteps; ++s)
+    for (int s = 0; s < substeps; ++s)
         SimulationStep(dt);
 }
 
 void ParticleSim::Solver::SetSmoothingRadius(float _radius)
 {
     m_smoothingRadius = glm::max(_radius, 0.01f);
-    m_nearDensityScale = 10.0f / (glm::pi<float>() * glm::pow(_radius, 5.0f)); 
-    m_nearPressureScale = - 30.f / glm::pi<float>() * glm::pow(_radius, 5.0f);
+    
+    m_smoothingScale            =   6.0f / (glm::pi<float>() * glm::pow(_radius, 4.0f));
+    m_smoothingDerivativeScale  = - 12.f / (glm::pi<float>() * glm::pow(_radius, 4.0f));
+    m_nearDensityScale          =   10.0f / (glm::pi<float>() * glm::pow(_radius, 5.0f)); 
+    m_nearPressureScale         = - 30.f / (glm::pi<float>() * glm::pow(_radius, 5.0f));
 }
 
 vec2 ParticleSim::Solver::ExternalAcceleration(vec2 _pos, vec2 _vel) const
@@ -256,8 +261,8 @@ void ParticleSim::Solver::SimulationStep(float _dt)
         ForEachInRadius(m_predictedPositions[i], [&](uint32_t c)
         {
             float dst = glm::distance(m_predictedPositions[c], m_predictedPositions[i]);
-            float influence = SmoothingInfluence(m_smoothingRadius, dst);
-            float nearInfluence = NearDensityInfluence(m_smoothingRadius, dst, m_nearDensityScale);    
+            float influence = SmoothingKernel(m_smoothingRadius, dst, m_smoothingScale);
+            float nearInfluence = NearDensityKernel(m_smoothingRadius, dst, m_nearDensityScale);    
             density += influence * mass;
             nearDensity += nearInfluence * mass;
         });
@@ -271,6 +276,11 @@ void ParticleSim::Solver::SimulationStep(float _dt)
         vec2 pressureForce = PressureForceAt(i);
         vec2 acceleration = pressureForce / m_densities[i];
         m_velocities[i] += acceleration * _dt ;
+    });
+    
+    // Aplly viscosity
+    m_pool.ParallelFor(0, m_positions.size(), [&](std::size_t i)
+    {
         m_velocities[i] += ViscosityForceAt(i) * _dt;
         m_velocities[i] = ClampVelocity(m_velocities[i]);
     });
@@ -282,4 +292,15 @@ void ParticleSim::Solver::SimulationStep(float _dt)
         m_positions[i] += m_velocities[i] * _dt;
         ClampToBounds(m_positions[i], m_velocities[i]);
     });
+    
+    // record max velocity
+    m_recordedMaxVelocity = 0.0f;
+    for (int i = 0; i < m_velocities.size(); ++i)
+    {
+        float max2 = m_recordedMaxVelocity * m_recordedMaxVelocity;
+        if (max2 > glm::length2(m_velocities[i]))
+            continue;
+        
+        m_recordedMaxVelocity = glm::length(m_velocities[i]);
+    }
 }

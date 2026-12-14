@@ -93,6 +93,8 @@ namespace ParticleSim
         float m_pressureMultiplier = 1.0f;
         float m_nearPressureMultiplier = 1.0f;
         
+        float m_smoothingScale = 1.0f;
+        float m_smoothingDerivativeScale = 1.0f;
         float m_nearDensityScale = 1.0f;
         float m_nearPressureScale = 1.0f;
         
@@ -100,6 +102,8 @@ namespace ParticleSim
         float m_currentMaxVelocity = 1.0f;
         float m_viscosity = 0.25f;
         Interaction m_interaction;
+        
+        float m_recordedMaxVelocity = 1.0f;
         
         Bounds m_bounds;
 

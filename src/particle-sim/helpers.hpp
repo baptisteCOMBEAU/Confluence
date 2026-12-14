@@ -10,31 +10,31 @@
 
 namespace ParticleSim
 {
-    inline float SmoothingInfluence(float _radius, float _dst)
+    inline float SmoothingKernel(float _radius, float _dst, float _scale)
     {
-        float volume = glm::pi<float>() * glm::pow(_radius, 5.0f) / 10.0f;
+        // float scale = 6 / (glm::pi<float>() * glm::pow(_radius, 4.0f));
         float value = glm::max(0.0f, _radius - _dst);
-        return value * value * value / volume;
+        return value * value * value * _scale;
     }
     
-    inline float SmoothingInfluenceDerivative(float _radius, float _dst)
+    inline float SmoothingKernelDerivative(float _radius, float _dst, float _scale)
     {
         if (_dst >= _radius)
             return 0.0f;
     
-        float volume = glm::pi<float>() * glm::pow(_radius, 5.0f) / 10.0f;
+        // float scale = -12.f / (glm::pi<float>() * glm::pow(_radius, 4.0f));
         float value = _radius - _dst;
-        return -3.0f * value * value / volume;
+        return -3.0f * value * value * _scale;
     }
     
-    inline float ViscosityInfluence(float _radius, float _dst)
+    inline float ViscosityKernel(float _radius, float _dst, float _scale)
     {
-        float volume = glm::pi<float>() * glm::pow(_radius, 5.0f) / 10.0f;
+        // float scale = 6 / (glm::pi<float>() * glm::pow(_radius, 4.0f));
         float value = glm::max(0.0f, _radius * _radius - _dst * _dst);
-        return value * value * value / volume;
+        return value * value * value * _scale;
     }
     
-    inline float NearDensityInfluence(float _radius, float _dst, float _scale)
+    inline float NearDensityKernel(float _radius, float _dst, float _scale)
     {
         if (_dst >= _radius) 
             return 0.0f;
@@ -44,30 +44,30 @@ namespace ParticleSim
         return v * v * v * _scale;
     }
     
-    inline float NearPressureDerivative(float _radius, float _dst, float _scale)
+    inline float NearPressureDerivativeKernel(float _radius, float _dst, float _scale)
     {
         if (_dst >= _radius)
             return 0.0f;
         
         // float scale = - 30.f / glm::pi<float>() * glm::pow(_radius, 5.0f); // TODO precompute scale value
         float value = _radius - _dst;
-        return value * value * value * _scale;
+        return value * value * _scale;
     }
     
-    inline void Density(vec3 _samplePoint, float _radius, std::vector<vec3> const& _particles, float& _density)
-    {
-        const float mass = 1;
-    
-        for (vec3 const& p : _particles)
-        {
-            float dst = glm::distance(p, _samplePoint);
-            if (dst > _radius || dst == 0.0f)
-                continue;
-            
-            float influence = SmoothingInfluence(_radius, dst);
-            _density += influence * mass;
-        }           
-    }
+    // inline void Density(vec3 _samplePoint, float _radius, std::vector<vec3> const& _particles, float& _density)
+    // {
+    //     const float mass = 1;
+    //
+    //     for (vec3 const& p : _particles)
+    //     {
+    //         float dst = glm::distance(p, _samplePoint);
+    //         if (dst > _radius || dst == 0.0f)
+    //             continue;
+    //         
+    //         float influence = SmoothingKernel(_radius, dst);
+    //         _density += influence * mass;
+    //     }           
+    // }
     
     inline float CalculatePressureForce(float _density, float _targetDensity, float _pressureMult)
     {

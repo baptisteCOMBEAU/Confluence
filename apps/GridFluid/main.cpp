@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <thread>
@@ -20,13 +21,13 @@
 
 namespace
 {
-    constexpr ivec2 kWindowSize      = { 1280, 800 };
-    constexpr int   kGridSizes[]     = { 64, 128, 256, 512 };
+    constexpr ivec2 kWindowSize = { 1280, 800 };
+    constexpr int   kGridSizes[] = { 64, 128, 256, 512 };
     constexpr char const* kGridNames = "64\0" "128\0" "256\0" "512\0";
-    constexpr int   kMaxStepsPerFrame = 4;    
-    constexpr float kTimingSmoothing  = 0.05f;
+    constexpr int   kMaxStepsPerFrame = 4;
+    constexpr float kTimingSmoothing = 0.05f;
 
-    constexpr int kDefaultThreads        = 4;
+    constexpr int kDefaultThreads = 4;
     constexpr int kDefaultBandsPerThread = 1;
 
     int HardwareThreads()
@@ -34,20 +35,29 @@ namespace
         return static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
     }
 
+    enum class Tool
+    {
+        Fluid,    // gauche = colorant + force, droit = force
+        Obstacle, // gauche = poser, droit = effacer
+    };
+
+    constexpr Color kObstacleColor = { 96, 96, 108, 255 };
+
     struct Config
     {
-        int          gridIndex     = 1;
-        float        dt            = 0.1f;    // temps simulé par pas
-        float        stepsPerSec   = 60.0f;   // cadence réelle de l'horloge
-        SolverParams solver        = {};
-        bool         parallel      = false;
-        int          threads       = std::min(kDefaultThreads, HardwareThreads());
+        Tool         tool = Tool::Fluid;
+        int          gridIndex = 1;
+        float        dt = 0.1f;    // temps simulé par pas
+        float        stepsPerSec = 60.0f;   // cadence réelle de l'horloge
+        SolverParams solver = {};
+        bool         parallel = false;
+        int          threads = std::min(kDefaultThreads, HardwareThreads());
         int          bandsPerThread = kDefaultBandsPerThread;
-        float        force         = 5.0f;
-        float        source        = 80.0f;
-        int          brushRadius   = 1;
-        bool         paused        = false;
-        bool         showVelocity  = false;
+        float        force = 5.0f;
+        float        source = 80.0f;
+        int          brushRadius = 1;
+        bool         paused = false;
+        bool         showVelocity = false;
 
         int CellsPerSide() const { return kGridSizes[gridIndex]; }
     };
@@ -90,8 +100,8 @@ namespace
         std::unique_ptr<ThreadPool>     m_pool;
 
         bool m_parallel = false;
-        int  m_threads  = 0;
-        int  m_bands    = 0;
+        int  m_threads = 0;
+        int  m_bands = 0;
     };
 
     // Carré centré dans la zone à droite du panneau ImGui.
@@ -109,6 +119,13 @@ namespace
             return ivec2(static_cast<int>(local.x) + 1, static_cast<int>(local.y) + 1);
         }
 
+        // Position écran → coordonnées continues de grille (le centre de la cellule i vaut i)
+        vec2 ToGrid(vec2 _screen, int _cellsPerSide) const
+        {
+            vec2 const local = (_screen - origin) / CellSize(_cellsPerSide);
+            return vec2(local.x + 0.5f, local.y + 0.5f);
+        }
+
         vec2 CellCenter(int _i, int _j, int _cellsPerSide) const
         {
             return origin + (vec2(static_cast<float>(_i), static_cast<float>(_j)) - 0.5f) * CellSize(_cellsPerSide);
@@ -120,9 +137,9 @@ namespace
         constexpr float kPanelWidth = 340.0f;
         constexpr float kMargin = 10.0f;
 
-        float const width  = static_cast<float>(GetScreenWidth()) - kPanelWidth - 2.0f * kMargin;
+        float const width = static_cast<float>(GetScreenWidth()) - kPanelWidth - 2.0f * kMargin;
         float const height = static_cast<float>(GetScreenHeight()) - 2.0f * kMargin;
-        float const size   = std::max(1.0f, std::min(width, height));
+        float const size = std::max(1.0f, std::min(width, height));
 
         return Viewport{ vec2(kPanelWidth + kMargin + (width - size) * 0.5f, kMargin + (height - size) * 0.5f), size };
     }
@@ -135,18 +152,18 @@ namespace
             return;
 
         bool const addDensity = IsMouseButtonDown(MOUSE_BUTTON_LEFT);
-        bool const addForce   = addDensity || IsMouseButtonDown(MOUSE_BUTTON_RIGHT);
+        bool const addForce = addDensity || IsMouseButtonDown(MOUSE_BUTTON_RIGHT);
         if (!addForce)
             return;
 
-        int const   n     = _grid.CellsPerSide();
-        Vector2 const m   = GetMousePosition();
-        Vector2 const d   = GetMouseDelta();
-        ivec2 const cell  = _view.ToCell(vec2(m.x, m.y), n);
+        int const   n = _grid.CellsPerSide();
+        Vector2 const m = GetMousePosition();
+        Vector2 const d = GetMouseDelta();
+        ivec2 const cell = _view.ToCell(vec2(m.x, m.y), n);
 
         // Force exprimée en pixels de déplacement, comme dans la démo de Stam.
         vec2 const force = _config.force * vec2(d.x, d.y);
-        int const  r     = _config.brushRadius;
+        int const  r = _config.brushRadius;
 
         for (int dj = -r; dj <= r; ++dj)
         {
@@ -162,6 +179,65 @@ namespace
         }
     }
 
+    // Pose ou efface des obstacles le long du segment parcouru par la souris depuis l'image précédente
+    void ApplyObstacleInput(FluidGrid& _grid, Config const& _config, Viewport const& _view)
+    {
+        if (ImGui::GetIO().WantCaptureMouse)
+            return;
+
+        bool const paint = IsMouseButtonDown(MOUSE_BUTTON_LEFT);
+        bool const erase = !paint && IsMouseButtonDown(MOUSE_BUTTON_RIGHT);
+        if (!paint && !erase)
+            return;
+
+        int const     n = _grid.CellsPerSide();
+        Vector2 const m = GetMousePosition();
+        Vector2 const d = GetMouseDelta();
+
+        // Au premier appui, pas de segment depuis l'ancienne position
+        bool const justPressed = IsMouseButtonPressed(paint ? MOUSE_BUTTON_LEFT : MOUSE_BUTTON_RIGHT);
+        vec2 const to = _view.ToGrid(vec2(m.x, m.y), n);
+        vec2 const from = justPressed ? to : _view.ToGrid(vec2(m.x - d.x, m.y - d.y), n);
+
+        // Rayon 1.5 minimum : en dessous, AddSolidCircle érode tout (cellules sans voisine)
+        float const baseRadius = static_cast<float>(_config.brushRadius) + 0.5f;
+        float const radius = paint ? std::max(1.5f, baseRadius) : baseRadius;
+
+        // Un échantillon toutes les demi-cellules pour ne pas laisser de trous
+        float const dx = to.x - from.x;
+        float const dy = to.y - from.y;
+        int const   samples = 1 + static_cast<int>(std::sqrt(dx * dx + dy * dy) * 2.0f);
+
+        for (int s = 0; s <= samples; ++s)
+        {
+            float const t = static_cast<float>(s) / static_cast<float>(samples);
+            vec2 const  p = vec2(from.x + t * dx, from.y + t * dy);
+
+            if (paint)
+                _grid.AddSolidCircle(p, radius);
+            else
+                _grid.RemoveSolidCircle(p, radius);
+        }
+
+        // La gomme peut laisser des parois d'une cellule, qui fuient avec ces conditions aux limites
+        if (erase)
+            _grid.RemoveThinObstacles();
+    }
+
+    void AddCylinderPreset(FluidGrid& _grid)
+    {
+        float const n = static_cast<float>(_grid.CellsPerSide());
+        _grid.AddSolidCircle(vec2(0.3f * n + 0.5f, 0.5f * n + 0.5f), std::max(2.0f, 0.08f * n));
+    }
+
+    void AddWallPreset(FluidGrid& _grid)
+    {
+        int const n = _grid.CellsPerSide();
+        int const half = std::max(1, n / 128); // au moins 3 cellules d'épaisseur
+        int const c = n / 2;
+        _grid.AddSolidRect(c - half, n / 4, c + half, (3 * n) / 4);
+    }
+
     // --- Rendu ------------------------------------------------------------------
 
     Color DensityColor(float _density)
@@ -171,7 +247,7 @@ namespace
         auto channel = [t](float _low, float _mid, float _high) {
             float const value = t < 0.5f ? _low + (_mid - _low) * t * 2.0f : _mid + (_high - _mid) * (t - 0.5f) * 2.0f;
             return static_cast<unsigned char>(value * 255.0f);
-        };
+            };
         return Color{ channel(0.02f, 0.10f, 1.0f), channel(0.03f, 0.65f, 1.0f), channel(0.08f, 0.85f, 1.0f), 255 };
     }
 
@@ -200,8 +276,14 @@ namespace
         void Upload(FluidGrid const& _grid)
         {
             for (int j = 1; j <= m_cellsPerSide; ++j)
+            {
                 for (int i = 1; i <= m_cellsPerSide; ++i)
-                    m_pixels[static_cast<std::size_t>(i - 1 + (j - 1) * m_cellsPerSide)] = DensityColor(_grid.dens[_grid.Index(i, j)]);
+                {
+                    std::size_t const idx = _grid.Index(i, j);
+                    m_pixels[static_cast<std::size_t>(i - 1 + (j - 1) * m_cellsPerSide)] =
+                        _grid.IsSolid(idx) ? kObstacleColor : DensityColor(_grid.dens[idx]);
+                }
+            }
 
             UpdateTexture(m_texture, m_pixels.data());
         }
@@ -222,15 +304,18 @@ namespace
     void SubmitVelocityField(FluidGrid const& _grid, Viewport const& _view)
     {
         constexpr int kTargetArrows = 32;   // ~32×32 flèches quelle que soit la résolution
-        int const     n     = _grid.CellsPerSide();
-        int const     step  = std::max(1, n / kTargetArrows);
+        int const     n = _grid.CellsPerSide();
+        int const     step = std::max(1, n / kTargetArrows);
         float const   scale = _view.size * 0.5f;
 
         for (int j = step / 2 + 1; j <= n; j += step)
         {
             for (int i = step / 2 + 1; i <= n; i += step)
             {
-                std::size_t const idx    = _grid.Index(i, j);
+                std::size_t const idx = _grid.Index(i, j);
+                if (_grid.IsSolid(idx))
+                    continue;
+
                 vec2 const        center = _view.CellCenter(i, j, n);
                 Draw::Line(center, center + scale * vec2(_grid.u[idx], _grid.v[idx]), ORANGE);
             }
@@ -241,20 +326,33 @@ namespace
 
     struct Stats
     {
-        float  stepMs       = 0.0f;
+        float  stepMs = 0.0f;
         int    stepsLastFrame = 0;
-        double mass         = 0.0;
+        double mass = 0.0;
         float  maxDivergence = 0.0f;
+        int    obstacleCells = 0;
+        int    thinObstacleCells = 0;
     };
 
-    // Renvoie true si la grille doit être réinitialisée.
-    bool DrawPanel(Config& _config, Stats const& _stats, int _bands)
+    // Actions demandées par le panneau, appliquées après sa construction
+    struct PanelActions
     {
+        bool reset = false; // efface les champs, garde les obstacles
+        bool clearObstacles = false;
+        bool addCylinder = false;
+        bool addWall = false;
+    };
+
+    PanelActions DrawPanel(Config& _config, Stats const& _stats, int _bands)
+    {
+        PanelActions actions;
+
         ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(320.0f, 0.0f), ImGuiCond_Always);
         ImGui::Begin("Stable Fluids", nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize);
 
-        bool reset = ImGui::Combo("Grille N", &_config.gridIndex, kGridNames);
+        // Le changement de taille est détecté dans la boucle principale
+        ImGui::Combo("Grille N", &_config.gridIndex, kGridNames);
 
         ImGui::SeparatorText("Simulation");
         ImGui::SliderFloat("dt", &_config.dt, 0.01f, 0.5f);
@@ -276,13 +374,34 @@ namespace
         ImGui::Text("%d bande(s)", _bands);
 
         ImGui::SeparatorText("Interaction");
+        if (ImGui::RadioButton("Fluide", _config.tool == Tool::Fluid))
+            _config.tool = Tool::Fluid;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Obstacles", _config.tool == Tool::Obstacle))
+            _config.tool = Tool::Obstacle;
+
+        if (_config.tool == Tool::Fluid)
+            ImGui::TextDisabled("Gauche : colorant + force   Droit : force");
+        else
+            ImGui::TextDisabled("Gauche : poser   Droit : effacer");
+
         ImGui::SliderFloat("Force", &_config.force, 0.0f, 20.0f, "%.0f");
         ImGui::SliderFloat("Source", &_config.source, 0.0f, 500.0f, "%.0f");
         ImGui::SliderInt("Pinceau", &_config.brushRadius, 0, 10);
         ImGui::Checkbox("Pause", &_config.paused);
         ImGui::SameLine();
         ImGui::Checkbox("Vitesse", &_config.showVelocity);
-        reset |= ImGui::Button("Reinitialiser");
+        actions.reset = ImGui::Button("Reinitialiser");
+
+        ImGui::SeparatorText("Obstacles");
+        actions.addCylinder = ImGui::Button("Cylindre");
+        ImGui::SameLine();
+        actions.addWall = ImGui::Button("Mur");
+        ImGui::SameLine();
+        actions.clearObstacles = ImGui::Button("Tout effacer");
+        ImGui::Text("%d cellule(s) solide(s)", _stats.obstacleCells);
+        if (_stats.thinObstacleCells > 0)
+            ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.2f, 1.0f), "%d cellule(s) trop fine(s) : fuites", _stats.thinObstacleCells);
 
         ImGui::SeparatorText("Mesures");
         ImGui::Text("%d FPS   %.3f ms / pas", GetFPS(), _stats.stepMs);
@@ -291,7 +410,7 @@ namespace
         ImGui::Text("max |div| interieur : %.4f", _stats.maxDivergence);
 
         ImGui::End();
-        return reset;
+        return actions;
     }
 
     // RAII : le contexte ImGui est détruit avant la fenêtre, même en cas d'exception.
@@ -313,7 +432,7 @@ int main()
 
     Config            config;
     SimulationContext context(config);
-    auto              grid    = std::make_unique<FluidGrid>(config.CellsPerSide());
+    auto              grid = std::make_unique<FluidGrid>(config.CellsPerSide());
     DensityTexture    texture(config.CellsPerSide());
     Stats             stats;
     float             accumulator = 0.0f;
@@ -321,21 +440,44 @@ int main()
     while (!window.ShouldClose())
     {
         ImGuiLayer::BeginFrame();
-        bool const reset = DrawPanel(config, stats, context.Bands());
+        PanelActions const actions = DrawPanel(config, stats, context.Bands());
 
-        if (reset || grid->CellsPerSide() != config.CellsPerSide())
+        if (grid->CellsPerSide() != config.CellsPerSide())
         {
-            grid = std::make_unique<FluidGrid>(config.CellsPerSide());
+            // Nouvelle résolution : champs remis à zéro, obstacles rééchantillonnés
+            auto resized = std::make_unique<FluidGrid>(config.CellsPerSide());
+            resized->CopyObstaclesFrom(*grid);
+            grid = std::move(resized);
+
             texture.Resize(config.CellsPerSide());
             accumulator = 0.0f;
         }
+        else if (actions.reset)
+        {
+            grid->Clear();
+            accumulator = 0.0f;
+        }
+
+        if (actions.clearObstacles)
+            grid->ClearObstacles();
+        if (actions.addCylinder)
+            AddCylinderPreset(*grid);
+        if (actions.addWall)
+            AddWallPreset(*grid);
+
         if (!context.Matches(config))
             context.Rebuild(config);
 
         Viewport const view = ComputeViewport();
-        // En pause on n'accumule pas
-        if (!config.paused)
+
+        // Les obstacles s'éditent aussi en pause ; les sources, elles, ne s'accumulent pas
+        if (config.tool == Tool::Obstacle)
+            ApplyObstacleInput(*grid, config, view);
+        else if (!config.paused)
             ApplyMouseInput(*grid, config, view);
+
+        // Sans effet si rien n'a changé ; garde les stats et l'affichage cohérents même en pause
+        grid->UpdateObstacles();
 
         // Horloge à pas fixe : l'accumulateur convertit le temps réel en un nombre entier de pas.
         stats.stepsLastFrame = 0;
@@ -355,8 +497,10 @@ int main()
                 ++stats.stepsLastFrame;
             }
         }
-        stats.mass          = grid->TotalDensity();
+        stats.mass = grid->TotalDensity();
         stats.maxDivergence = Solver::MaxDivergence(*grid, 2); // hors cellules contre les parois
+        stats.obstacleCells = static_cast<int>(grid->ObstacleCells().size());
+        stats.thinObstacleCells = grid->ThinObstacleCellCount();
 
         texture.Upload(*grid);
         if (config.showVelocity)

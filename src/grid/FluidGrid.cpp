@@ -140,7 +140,7 @@ void FluidGrid::AddSolidCircle(vec2 _center, float _radius)
                     continue;
 
                 bool const hasHorizontal = disk[localIndex(i - 1, j)] || disk[localIndex(i + 1, j)];
-                bool const hasVertical = disk[localIndex(i, j - 1)] ||  disk[localIndex(i, j + 1)];
+                bool const hasVertical = disk[localIndex(i, j - 1)] || disk[localIndex(i, j + 1)];
 
                 if (hasHorizontal == false || hasVertical == false)
                 {
@@ -159,6 +159,87 @@ void FluidGrid::AddSolidCircle(vec2 _center, float _radius)
                 SetSolid(i, j, true);
         }
     }
+}
+
+void FluidGrid::RemoveSolidCircle(vec2 _center, float _radius)
+{
+    if (!(_radius > 0.0f))
+        return;
+
+    int const iMin = std::max(1, static_cast<int>(std::floor(_center.x - _radius)));
+    int const iMax = std::min(m_cellsPerSide, static_cast<int>(std::ceil(_center.x + _radius)));
+
+    int const jMin = std::max(1, static_cast<int>(std::floor(_center.y - _radius)));
+    int const jMax = std::min(m_cellsPerSide, static_cast<int>(std::ceil(_center.y + _radius)));
+
+    float const radiusSq = _radius * _radius;
+
+    for (int j = jMin; j <= jMax; ++j)
+    {
+        for (int i = iMin; i <= iMax; ++i)
+        {
+            float const dx = static_cast<float>(i) - _center.x;
+            float const dy = static_cast<float>(j) - _center.y;
+
+            if (dx * dx + dy * dy <= radiusSq)
+                SetSolid(i, j, false);
+        }
+    }
+}
+
+int FluidGrid::RemoveThinObstacles()
+{
+    int removed = 0;
+
+    // Retirer une cellule peut en amincir une voisine : on recommence jusqu'à stabilité
+    for (bool changed = true; changed;)
+    {
+        changed = false;
+
+        for (int j = 1; j <= m_cellsPerSide; ++j)
+        {
+            for (int i = 1; i <= m_cellsPerSide; ++i)
+            {
+                if (IsSolid(i, j) == false)
+                    continue;
+
+                bool const thinX = IsFluid(i - 1, j) && IsFluid(i + 1, j);
+                bool const thinY = IsFluid(i, j - 1) && IsFluid(i, j + 1);
+
+                if (thinX || thinY)
+                {
+                    SetSolid(i, j, false);
+                    ++removed;
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    return removed;
+}
+
+void FluidGrid::CopyObstaclesFrom(FluidGrid const& _source)
+{
+    ClearObstacles();
+
+    long long const srcN = _source.CellsPerSide();
+    long long const dstN = m_cellsPerSide;
+
+    for (int j = 1; j <= m_cellsPerSide; ++j)
+    {
+        int const sj = 1 + static_cast<int>((j - 1) * srcN / dstN);
+
+        for (int i = 1; i <= m_cellsPerSide; ++i)
+        {
+            int const si = 1 + static_cast<int>((i - 1) * srcN / dstN);
+
+            if (_source.IsSolid(si, sj))
+                SetSolid(i, j, true);
+        }
+    }
+
+    RemoveThinObstacles();
 }
 
 void FluidGrid::ClearObstacles()

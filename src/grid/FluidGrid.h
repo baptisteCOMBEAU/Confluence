@@ -9,10 +9,10 @@
 
 enum ObstacleNeighbour : std::uint8_t
 {
-    FluidLeft  = 1 << 0,
+    FluidLeft = 1 << 0,
     FluidRight = 1 << 1,
-    FluidDown  = 1 << 2,
-    FluidUp    = 1 << 3,
+    FluidDown = 1 << 2,
+    FluidUp = 1 << 3,
 };
 
 struct ObstacleCell
@@ -28,8 +28,8 @@ struct FluidGrid
     int CellsPerSide() const { return m_cellsPerSide; }
     int Stride() const { return m_cellsPerSide + 2; }
 
-    std::size_t CellCount() const 
-    { 
+    std::size_t CellCount() const
+    {
         return static_cast<std::size_t>(Stride()) * static_cast<std::size_t>(Stride());
     }
 
@@ -38,8 +38,8 @@ struct FluidGrid
         return static_cast<std::size_t>(_i) + static_cast<std::size_t>(Stride()) * static_cast<std::size_t>(_j);
     }
 
-    bool IsInterior(int _i, int _j) const 
-    { 
+    bool IsInterior(int _i, int _j) const
+    {
         return _i >= 1 && _i <= m_cellsPerSide && _j >= 1 && _j <= m_cellsPerSide;
     }
 
@@ -54,8 +54,13 @@ struct FluidGrid
 
     void SetSolid(int _i, int _j, bool _solid);
     void AddSolidRect(int _i0, int _j0, int _i1, int _j1);
-    void AddSolidCircle(vec2 _center, float _radius);      
+    void AddSolidCircle(vec2 _center, float _radius);
+    void RemoveSolidCircle(vec2 _center, float _radius);
     void ClearObstacles();
+
+    int RemoveThinObstacles();
+
+    void CopyObstaclesFrom(FluidGrid const& _source);
 
     bool IsSolid(int _i, int _j) const { return m_solid[Index(_i, _j)] != 0; }
     bool IsSolid(std::size_t _idx) const { return m_solid[_idx] != 0; }
@@ -78,7 +83,7 @@ private:
     int m_cellsPerSide;
 
     std::vector<std::uint8_t> m_solid;
-    std::vector<ObstacleCell> m_obstacleCells; 
+    std::vector<ObstacleCell> m_obstacleCells;
     int  m_thinObstacleCount = 0;
     bool m_obstaclesDirty = false;
 };

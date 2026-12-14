@@ -58,11 +58,8 @@ struct FluidGrid
     void RemoveSolidCircle(vec2 _center, float _radius);
     void ClearObstacles();
 
-    // Supprime les cellules solides d'une épaisseur (fluide des deux côtés), jusqu'à stabilité.
-    // Renvoie le nombre de cellules retirées
     int RemoveThinObstacles();
 
-    // Rééchantillonne (plus proche voisin) les obstacles de _source, quelle que soit sa résolution
     void CopyObstaclesFrom(FluidGrid const& _source);
 
     bool IsSolid(int _i, int _j) const { return m_solid[Index(_i, _j)] != 0; }
@@ -72,12 +69,10 @@ struct FluidGrid
     void UpdateObstacles();
     std::vector<ObstacleCell> const& ObstacleCells() const { return m_obstacleCells; }
 
-    // Cellules fluides ayant au moins une voisine solide, triées par ligne.
-    // Celles de la ligne j sont dans [FluidBoundaryRowStart()[j], FluidBoundaryRowStart()[j + 1][
     std::vector<std::size_t> const& FluidBoundaryCells() const { return m_fluidBoundaryCells; }
     std::vector<std::size_t> const& FluidBoundaryRowStart() const { return m_fluidBoundaryRowStart; }
 
-    // Distance de Tchebychev (en cellules) au solide le plus proche, plafonnée à 255. 255 partout sans obstacle
+    // Distance de Tchebychev (en cellules) au solide le plus proche
     std::vector<std::uint8_t> const& SolidDistance() const { return m_solidDistance; }
     int ThinObstacleCellCount() const { return m_thinObstacleCount; }
 
@@ -87,7 +82,7 @@ struct FluidGrid
     std::vector<float> u0, v0, dens0;
     // Destination 
     std::vector<float> scratch;
-    // Pression (conservée d'un pas à l'autre : point de départ du solveur) et second membre de Poisson
+    // Pression et second membre de Poisson
     std::vector<float> p, div;
 
 private:

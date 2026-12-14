@@ -11,8 +11,6 @@
 
 class ThreadPool;
 
-// Référence non propriétaire vers un appelable void(int, int) : ni allocation, ni copie.
-// L'appelable doit vivre jusqu'à la fin de l'appel qui la reçoit (ici, BandDispatcher::Run)
 class BandKernel
 {
 public:
@@ -37,16 +35,14 @@ class BandDispatcher
 public:
     using Kernel = BandKernel;
 
-    // Si _pool = nullptr alors mode séquentiel.
-    // Le thread appelant traite lui-même une bande : un pool de T - 1 threads suffit pour T threads de calcul
+    // Si _pool = nullptr alors mode séquentiel
     BandDispatcher(ThreadPool* _pool, int _bandCount);
 
     // Non-copyable
     BandDispatcher(BandDispatcher const&) = delete;
     BandDispatcher& operator=(BandDispatcher const&) = delete;
 
-    // Bloque jusqu'au traitement de toutes les bandes.
-    // Si un kernel lève une exception, toutes les bandes sont quand même attendues, puis la première est relancée
+    // Bloque jusqu'au traitement de toutes les bandes
     void Run(int _rowCount, Kernel _kernel);
 
     int BandCount() const { return m_bandCount; }
@@ -58,16 +54,16 @@ public:
     static void BandRows(int _rowCount, int _bandCount, int _band, int& _rowBegin, int& _rowEnd);
 
 private:
-    // Exécute la bande _band du Run en cours ; capture l'exception éventuelle
+    // Exécute la bande _band du Run en cours
     void RunBand(int _band) noexcept;
 
-    // Attente active courte puis cession du processeur : une phase dure de quelques µs à quelques ms
+    // Pour éviter de sleep immédiatement
     void WaitForBands() const;
 
     ThreadPool* m_pool;
     int const   m_bandCount;
 
-    // État du Run en cours, publié avant la soumission des tâches (le pool synchronise)
+    // État du Run en cours
     Kernel const* m_kernel = nullptr;
     int           m_rowCount = 0;
 
@@ -76,7 +72,7 @@ private:
     std::mutex         m_errorMutex;
     std::exception_ptr m_error;
 
-    // Run n'est appelé que depuis le thread principal : pas besoin d'atomique
+    // Run n'est appelé que depuis le thread principal 
     std::uint64_t m_runCount = 0;
 };
 

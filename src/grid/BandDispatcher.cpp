@@ -19,7 +19,7 @@ namespace
         return _bandCount;
     }
 
-    // Indique au cœur qu'on est dans une boucle d'attente (économise l'énergie, libère l'autre hyperthread)
+    // Indique au cœur qu'on est dans une boucle d'attente
     inline void CpuRelax()
     {
 #if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)

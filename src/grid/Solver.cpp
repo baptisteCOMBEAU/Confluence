@@ -26,7 +26,6 @@ namespace
     }
 
     // Somme des différences centrées (u[i+1] − u[i−1]) + (v[j+1] − v[j−1])
-    // Divergence = sum × 0.5 / h.
     float CentralDifferenceSum(FluidGrid const& _grid, float const* _u, float const* _v, int _i, int _j)
     {
         float const dudx = _u[_grid.Index(_i + 1, _j)] - _u[_grid.Index(_i - 1, _j)];
@@ -35,9 +34,6 @@ namespace
         return dudx + dvdy;
     }
 
-    // --- Advection ------------------------------------------------------------
-
-    // Les 4 cellules et les poids de l'interpolation bilinéaire au pied de la caractéristique
     struct BilinearSample
     {
         std::size_t i00, i10, i01, i11;
@@ -66,9 +62,6 @@ namespace
         return sample;
     }
 
-    // Comme BackTrace, mais la remontée s'arrête avant la première cellule solide rencontrée :
-    // sans ça, une caractéristique peut sauter un mur et ramener du fluide de l'autre côté.
-    // Sans solide sur le trajet, résultat identique au bit près à BackTrace
     BilinearSample BackTraceAroundObstacles(FluidGrid const& _grid, std::uint8_t const* _solid, std::uint8_t const* _solidDistance,
                                             int _i, int _j, float _u, float _v, float _dt0, float _maxPos)
     {
@@ -76,14 +69,10 @@ namespace
         float const dy = _dt0 * _v;
         float const distance = std::max(std::abs(dx), std::abs(dy));
 
-        // Aucun solide à portée du trajet (le point le plus loin arrondit au plus à ceil(distance) cellules),
-        // ou moins d'une demi-cellule de déplacement. NaN passe aussi par ici (BackTrace le gère)
         float const reach = static_cast<float>(_solidDistance[_grid.Index(_i, _j)]);
         if (!(distance > 0.5f) || distance + 1.0f < reach)
             return BackTrace(_grid, _i, _j, _u, _v, _dt0, _maxPos);
 
-        // Un contrôle par cellule traversée : un écart plus grand pourrait sauter un mur.
-        // Plafonné à la taille de la grille (au-delà, le point est de toute façon ramené dans la grille)
         float const maxChecks = static_cast<float>(_grid.CellsPerSide());
         int const checks = static_cast<int>(std::min(std::ceil(distance), maxChecks));
         float fraction = 1.0f;
@@ -117,8 +106,6 @@ namespace
         return _s.s0 * leftColumn + _s.s1 * rightColumn;
     }
 
-    // --- Bords --------------------------------------------------------------------
-
     void ApplyOuterBoundary(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x)
     {
         int const n = _grid.CellsPerSide();
@@ -139,14 +126,6 @@ namespace
         _x[_grid.Index(n + 1, 0)] = 0.5f * (_x[_grid.Index(n, 0)] + _x[_grid.Index(n + 1, 1)]);
         _x[_grid.Index(n + 1, n + 1)] = 0.5f * (_x[_grid.Index(n, n + 1)] + _x[_grid.Index(n + 1, n)]);
     }
-
-    // --- Projection -------------------------------------------------------------------
-    //
-    // Une voisine solide se comporte exactement comme une paroi extérieure : vitesse normale réfléchie (-u),
-    // pression recopiée (Neumann, dp/dn = 0). Pour garder les boucles chaudes vectorisables, chaque passe
-    // traite d'abord toute la ligne sans regarder le masque, puis recalcule les seules cellules fluides
-    // au contact d'un obstacle (FluidBoundaryCells). Les valeurs écrites dans les cellules solides ne
-    // sont jamais lues par une cellule fluide.
 
     // Applique _fix à chaque cellule fluide de bord des lignes [_rowBegin, _rowEnd[
     template <typename Fix>
@@ -174,14 +153,14 @@ namespace
         return (uR - uL) + (vU - vD);
     }
 
-    // Poisson sans obstacle : moyenne des 4 voisines
+    // Poisson sans obstacle -> moyenne des 4 voisines
     float RelaxPressure(float const* _p, float const* _rhs, std::size_t _idx, std::size_t _stride)
     {
         float const sum = _p[_idx - 1] + _p[_idx + 1] + _p[_idx - _stride] + _p[_idx + _stride];
         return (_rhs[_idx] + sum) * 0.25f;
     }
 
-    // Poisson au contact d'un obstacle : voisines solides ignorées (Neumann exact)
+    // Poisson au contact d'un obstacle -> voisines solides ignorées (Neumann)
     float RelaxPressureNeumann(float const* _p, float const* _rhs, std::uint8_t const* _solid, std::size_t _idx, std::size_t _stride)
     {
         std::size_t const neighbours[4] = { _idx - 1, _idx + 1, _idx - _stride, _idx + _stride };
@@ -198,7 +177,7 @@ namespace
             }
         }
 
-        // Cellule fluide enfermée entre quatre solides : pression indéterminée, sans effet
+        // Cellule fluide enfermée entre quatre solides -> pression indéterminée, sans effet
         return count > 0 ? (_rhs[_idx] + sum) / static_cast<float>(count) : 0.0f;
     }
 
@@ -254,7 +233,7 @@ namespace
                             dst[idx] = RelaxPressure(src, rhs, idx, stride);
                     }
 
-                    // Jacobi ne lit que src : l'ordre des corrections est indifférent
+                    // Jacobi ne lit que src
                     if (obstacles)
                     {
                         ForEachFluidBoundaryCell(_grid, _rowBegin, _rowEnd, [&](std::size_t _idx, int) {
@@ -269,8 +248,6 @@ namespace
             {
                 float* p = _grid.p.data();
 
-                // Une couleur ne lit que l'autre couleur : les corrections de bord d'une couleur
-                // ne lisent donc que des valeurs que cette demi-passe ne modifie pas
                 for (int color = 0; color < 2; ++color)
                 {
                     _dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
@@ -291,7 +268,6 @@ namespace
                             ForEachFluidBoundaryCell(_grid, _rowBegin, _rowEnd, [&](std::size_t _idx, int _j) {
                                 int const i = static_cast<int>(_idx - _grid.Index(0, _j));
 
-                                // Même couleur que la demi-passe en cours ?
                                 if (((i + _j + color) & 1) == 0)
                                     p[_idx] = RelaxPressureNeumann(p, rhs, solid, _idx, stride);
                             });
@@ -300,7 +276,6 @@ namespace
                 }
             }
 
-            // Les obstacles n'ont plus besoin de valeurs fantômes : seuls les bords extérieurs sont mis à jour
             ApplyOuterBoundary(_grid, Boundary::Scalar, _grid.p);
         }
     }
@@ -320,8 +295,7 @@ namespace
         std::uint8_t const* solid = _grid.SolidMask().data();
 
         _dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
-            // Les cellules de bord sont traitées à part : on garde leur vitesse avant la passe rapide
-            // (au plus quelques cellules par ligne, une seule passe de gradient par projection)
+            // Les cellules de bord sont traitées à part 
             thread_local std::vector<float> savedU;
             thread_local std::vector<float> savedV;
 
@@ -386,7 +360,7 @@ void Solver::Project(FluidGrid& _grid, SolverParams const& _params)
 {
     _grid.UpdateObstacles();
 
-    // L'appelant a pu modifier l'intérieur : fantômes et cellules solides remis en cohérence
+    // L'appelant a pu modifier l'intérieur
     SetBoundary(_grid, Boundary::VelocityX, _grid.u);
     SetBoundary(_grid, Boundary::VelocityY, _grid.v);
 
@@ -597,7 +571,7 @@ void Solver::ProjectVelocity(FluidGrid& _grid, SolverParams const& _params)
 
 void Solver::SolvePressure(FluidGrid& _grid, SolverParams const& _params)
 {
-    // Pas de remise à zéro : on repart de la pression du pas précédent (warm start)
+    // Warm start
     PressureIterations(m_dispatcher, _grid, _params);
 }
 
@@ -705,10 +679,10 @@ void Solver::SetObstacleBoundary(FluidGrid const& _grid, Boundary _b, std::vecto
             continue;
         }
 
-        bool const left  = (cell.fluidMask & FluidLeft) != 0;
+        bool const left = (cell.fluidMask & FluidLeft) != 0;
         bool const right = (cell.fluidMask & FluidRight) != 0;
-        bool const down  = (cell.fluidMask & FluidDown) != 0;
-        bool const up    = (cell.fluidMask & FluidUp) != 0;
+        bool const down = (cell.fluidMask & FluidDown) != 0;
+        bool const up = (cell.fluidMask & FluidUp) != 0;
 
         float const sumH = (left ? x[idx - 1] : 0.0f) + (right ? x[idx + 1] : 0.0f);
         float const sumV = (down ? x[idx - stride] : 0.0f) + (up ? x[idx + stride] : 0.0f);
@@ -719,12 +693,12 @@ void Solver::SetObstacleBoundary(FluidGrid const& _grid, Boundary _b, std::vecto
         switch (_b)
         {
         case Boundary::Scalar:
-            // Neumann approché : moyenne des voisines fluides
+            // Neumann 
             x[idx] = (sumH + sumV) / (countH + countV);
             break;
 
         case Boundary::VelocityX:
-            // u est normale aux parois verticales (voisines gauche / droite) : inversée, sinon tangentielle : copiée
+            // u est normale aux parois verticales ? Alors inversée, sinon copiée
             x[idx] = countH > 0.0f ? -sumH / countH : sumV / countV;
             break;
 
@@ -742,7 +716,6 @@ void Solver::SetOuterBoundary(FluidGrid const& _grid, Boundary _b, std::vector<f
 
 void Solver::SetBoundary(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x)
 {
-    // Obstacles d'abord : ils ne lisent que du fluide, et les fantômes copient ensuite des valeurs à jour
     SetObstacleBoundary(_grid, _b, _x);
     SetOuterBoundary(_grid, _b, _x);
 }

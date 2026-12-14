@@ -193,7 +193,7 @@ int FluidGrid::RemoveThinObstacles()
 {
     int removed = 0;
 
-    // Retirer une cellule peut en amincir une voisine : on recommence jusqu'à stabilité
+    // Retirer une cellule peut en amincir une voisine
     for (bool changed = true; changed;)
     {
         changed = false;
@@ -247,7 +247,6 @@ void FluidGrid::CopyObstaclesFrom(FluidGrid const& _source)
 
 void FluidGrid::UpdateSolidDistance()
 {
-    // Chanfrein à 8 voisines (coût 1) = distance de Tchebychev, en deux balayages
     std::fill(m_solidDistance.begin(), m_solidDistance.end(), static_cast<std::uint8_t>(255));
 
     for (int j = 1; j <= m_cellsPerSide; ++j)
@@ -255,7 +254,7 @@ void FluidGrid::UpdateSolidDistance()
             if (IsSolid(i, j))
                 m_solidDistance[Index(i, j)] = 0;
 
-    // Les fantômes restent à 255 : ils ne réduisent jamais la distance
+    // Les fantômes restent à 255
     auto relax = [this](std::uint8_t& _d, int _i, int _j) {
         std::uint8_t const nb = m_solidDistance[Index(_i, _j)];
         if (nb < 255 && nb + 1 < _d)
@@ -341,7 +340,7 @@ void FluidGrid::UpdateObstacles()
             if (IsSolid(i, j))
                 continue;
 
-            // Les fantômes ne sont jamais solides : pas de test de bornes nécessaire
+            // Les fantômes ne sont jamais solides donc pas besoin de les testés
             if (IsSolid(i - 1, j) || IsSolid(i + 1, j) || IsSolid(i, j - 1) || IsSolid(i, j + 1))
                 m_fluidBoundaryCells.push_back(Index(i, j));
         }

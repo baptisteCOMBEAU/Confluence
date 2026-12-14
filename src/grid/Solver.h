@@ -9,8 +9,8 @@ class BandDispatcher;
 
 enum class LinearSolver
 {
-    Jacobi, // src -> dst, swap après la barrière
-    RedBlackGaussSeidel, // deux demi-passes en place (rouge puis noir)
+    Jacobi, // src -> dst (swap)
+    RedBlackGaussSeidel, // deux demi-passes (rouge / noir)
 };
 
 struct SolverParams
@@ -21,7 +21,7 @@ struct SolverParams
     LinearSolver linearSolver = LinearSolver::RedBlackGaussSeidel;
 };
 
-// Type de condition aux limites appliquée aux cellules fantômes.
+// Type de condition aux limites appliquée aux cellules fantômes
 enum class Boundary
 {
     Scalar, // copie sa voisine (densité, pression)
@@ -37,25 +37,22 @@ public:
     // Consomme les sources
     void Step(FluidGrid& _grid, SolverParams const& _params, float _dt);
 
-    // Rend (u, v) à divergence nulle. Utilise p / div : les sources (u0, v0) ne sont pas touchées.
-    // Le solveur part de la pression courante (grid.p) : la remettre à zéro pour un départ à froid
     void Project(FluidGrid& _grid, SolverParams const& _params);
 
-    // Renvoie la divergence maximale sur l'intérieur de la grille + marge
     static float MaxDivergence(FluidGrid const& _grid, int _margin = 0);
 
 private:
     void VelocityStep(FluidGrid& _grid, SolverParams const& _params, float _dt);
     void DensityStep(FluidGrid& _grid, SolverParams const& _params, float _dt);
 
-    // u += dt * u0 et v += dt * v0 en une seule synchronisation
+    // u += dt * u0 et v += dt * v0 en une seule synchro
     void AddVelocitySources(FluidGrid& _grid, float _dt);
     void AddSource(FluidGrid const& _grid, std::vector<float>& _x, std::vector<float> const& _source, float _dt);
 
     void Diffuse(FluidGrid& _grid, SolverParams const& _params, Boundary _b, std::vector<float>& _x,
                  std::vector<float> const& _x0, float _coefficient, float _dt);
 
-    // Advecte u0 / v0 par eux-mêmes vers u / v : une seule remontée de caractéristique pour les deux
+    // Advecte u0 / v0 par eux-mêmes vers u / v 
     void AdvectVelocity(FluidGrid& _grid, float _dt);
 
     void Advect(FluidGrid const& _grid, Boundary _b, std::vector<float>& _d, std::vector<float> const& _d0,
@@ -64,7 +61,7 @@ private:
     // Projection de (grid.u, grid.v), pression dans grid.p
     void ProjectVelocity(FluidGrid& _grid, SolverParams const& _params);
 
-    // Poisson pour la pression : Neumann exact aux obstacles (voisines solides ignorées)
+    // Poisson pour la pression
     void SolvePressure(FluidGrid& _grid, SolverParams const& _params);
 
     // Diffusion implicite : (1 + 4a) x - a * somme des voisines = x0

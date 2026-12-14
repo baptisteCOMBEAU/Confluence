@@ -33,7 +33,9 @@ struct Settings
     float influenceStrength = 2.5f;
     
     float targetDensity       = 1.9f;
+    float viscosity           = 0.25f;
     float pressureMultiplier  = 30.0f;
+    float nearPressureMultiplier = 1.0f;
     
     bool  isPaused = true;
     float gravity = 0.0f;
@@ -72,7 +74,7 @@ static int GridSide(int _count)
 
 static void Rebuild(ParticleSim::Solver& _solver, Settings const& _s)
 {
-    int const   side   = GridSide(_s.particleCount);
+    int const side = GridSide(_s.particleCount);
     vec2 const half = _s.boundsSize * 0.5f;
     
     std::vector<vec3> particles;
@@ -107,10 +109,14 @@ static bool DrawPanel(Settings& _s, ParticleSim::Solver& _solver)
     ImGui::DragFloat("Influence Strength", &_s.influenceStrength, 0.1f, 1.0f, 30.0f, "%.1f u");
 
     ImGui::Separator();
-    if (ImGui::DragFloat("Target Density", &_s.targetDensity, 0.001f, 0.001f, 5.000f, "%.3f"))
+    if (ImGui::DragFloat("Target Density", &_s.targetDensity, 0.01f, 0.01f, 20.000f, "%.2f"))
         _solver.SetTargetDensity(_s.targetDensity);
+    if (ImGui::DragFloat("Viscosity", &_s.viscosity, 0.01f, 0.01f, 1.0f, "%.2f"))
+        _solver.SetViscosity(_s.viscosity);
     if (ImGui::DragFloat("Pressure Multiplier", &_s.pressureMultiplier, 1.0f, 0.1f, 500.0f, "%1f"))
         _solver.SetPressureMultiplier(_s.pressureMultiplier * 1000);
+    if (ImGui::DragFloat("Near Pressure Multiplier", &_s.nearPressureMultiplier, 1.0f, 0.1f, 500.0f, "%1f"))
+        _solver.SetNearPressureMultiplier(_s.nearPressureMultiplier);
     
     float avg = 0.0f;
     for (float d : _solver.Densities()) avg += d;

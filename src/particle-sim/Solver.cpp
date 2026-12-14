@@ -2,13 +2,12 @@
 
 #include <algorithm>
 
-#include "helpers.hpp"
-
 void ParticleSim::Solver::Init(std::size_t _count)
 {
     m_positions.clear();
     m_predictedPositions.clear();
     m_densities.clear();
+    m_nearDensities.clear();
     m_spatialLookup.clear();
     m_startIndices.clear();
     m_velocities.clear();
@@ -16,6 +15,7 @@ void ParticleSim::Solver::Init(std::size_t _count)
     m_positions.reserve(_count);
     m_predictedPositions.reserve(_count);
     m_densities.reserve(_count);
+    m_nearDensities.reserve(_count);
     m_spatialLookup.reserve(_count);
     m_startIndices.reserve(_count);
     m_velocities.reserve(_count);
@@ -37,6 +37,7 @@ void ParticleSim::Solver::AddParticles(std::vector<vec3> const& _particles)
         m_positions.push_back(pos);
         m_predictedPositions.push_back(pos);
         m_densities.push_back(0.0f);
+        m_nearDensities.push_back(0.0f);
         m_velocities.push_back(vec2(0.0f, 0.0f));
     }
 }
@@ -83,6 +84,13 @@ vec2 ParticleSim::Solver::ClampVelocity(vec2 _vel) const
     return _vel * ratio;
 }
 
+std::pair<float, float> ParticleSim::Solver::CalculateSharedPressureForce(uint32_t _iA, uint32_t _iB) const
+{
+    std::pair<float, float> d1 = CalculatePressure(m_densities[_iA], m_nearDensities[_iA]);
+    std::pair<float, float> d2 = CalculatePressure(m_densities[_iB], m_nearDensities[_iB]);
+    return { (d1.first + d2.first) * 0.5f, (d1.second + d2.second) * 0.5f };
+}
+
 float ParticleSim::Solver::DensityAt(vec2 _pos) const
 {
     constexpr float mass = 1.0f;
@@ -101,9 +109,9 @@ vec2 ParticleSim::Solver::PressureForceAt(int _index)
 {
     constexpr float mass = 1.0f;
     vec2 pressureForce = { 0.0f, 0.0f };
+    vec2 nearPressureForce = { 0.0f, 0.0f };
 
     vec2 pos = m_predictedPositions[_index];
-    float sDensity = m_densities[_index];
     
     ForEachInRadius(pos, [&](uint32_t i)
     {
@@ -118,11 +126,30 @@ vec2 ParticleSim::Solver::PressureForceAt(int _index)
             dir = (m_predictedPositions[i] - pos) / dst;
         
         float slope = SmoothingInfluenceDerivative(m_smoothingRadius, dst);
-        float density = m_densities[i];
-        pressureForce += CalculateSharedPressureForce(density, sDensity, m_targetDensity, m_pressureMultiplier) * dir * slope * mass / density;
+        float nearSlope = NearPressureDerivative(m_smoothingRadius, dst, m_nearPressureScale);
+        std::pair<float, float> forces = CalculateSharedPressureForce(_index, i);
+        
+        pressureForce += forces.first * dir * slope * mass / m_densities[i];
+        nearPressureForce += forces.second * dir * nearSlope * mass / m_nearDensities[i];
     });
 
-    return pressureForce;
+    return pressureForce + nearPressureForce;
+}
+
+vec2 ParticleSim::Solver::ViscosityForceAt(int _index)
+{
+    vec2 viscosityForce = { 0.0f, 0.0f };
+    vec2 pos = m_predictedPositions[_index];
+    
+    ForEachInRadius(pos, [&](uint32_t i)
+    {
+        vec2 oPos = m_predictedPositions[i];
+        float dst = glm::distance(pos, oPos);
+        float influence = ViscosityInfluence(m_smoothingRadius, dst);
+        viscosityForce += (m_velocities[i] - m_velocities[_index]) * influence;
+    });
+    
+    return viscosityForce * m_viscosity;
 }
 
 void ParticleSim::Solver::UpdateSpatialLookup()
@@ -167,6 +194,13 @@ void ParticleSim::Solver::Update(float _dt)
         SimulationStep(dt);
 }
 
+void ParticleSim::Solver::SetSmoothingRadius(float _radius)
+{
+    m_smoothingRadius = glm::max(_radius, 0.01f);
+    m_nearDensityScale = 10.0f / (glm::pi<float>() * glm::pow(_radius, 5.0f)); 
+    m_nearPressureScale = - 30.f / glm::pi<float>() * glm::pow(_radius, 5.0f);
+}
+
 vec2 ParticleSim::Solver::ExternalAcceleration(vec2 _pos, vec2 _vel) const
 {
     vec2 const gravityAccel = vec2(0.0f, m_gravity); // +y is down on your screen
@@ -192,6 +226,14 @@ vec2 ParticleSim::Solver::ExternalAcceleration(vec2 _pos, vec2 _vel) const
     return accel;
 }
 
+std::pair<float, float> ParticleSim::Solver::CalculatePressure(float _density, float _nearDensity) const
+{
+    float densityError = _density - m_targetDensity;
+    float pressure = m_pressureMultiplier * densityError;
+    float nearPressure = _nearDensity * m_nearPressureMultiplier;
+    return { pressure, nearPressure };
+}
+
 void ParticleSim::Solver::SimulationStep(float _dt)
 {
     float const mass = 1.0f;
@@ -209,14 +251,18 @@ void ParticleSim::Solver::SimulationStep(float _dt)
     
     m_pool.ParallelFor(0, m_positions.size(), [&](std::size_t i)
     {
-        float density = 0.0f;   
+        float density = 0.0f;
+        float nearDensity = 0.0f;
         ForEachInRadius(m_predictedPositions[i], [&](uint32_t c)
         {
-             float dst = glm::distance(m_predictedPositions[c], m_predictedPositions[i]);
-             float influence = SmoothingInfluence(m_smoothingRadius, dst);
-             density += influence * mass;
+            float dst = glm::distance(m_predictedPositions[c], m_predictedPositions[i]);
+            float influence = SmoothingInfluence(m_smoothingRadius, dst);
+            float nearInfluence = NearDensityInfluence(m_smoothingRadius, dst, m_nearDensityScale);    
+            density += influence * mass;
+            nearDensity += nearInfluence * mass;
         });
         m_densities[i] = density; 
+        m_nearDensities[i] = nearDensity;
     });
     
     // Update velocities relative to pressure forces
@@ -225,6 +271,7 @@ void ParticleSim::Solver::SimulationStep(float _dt)
         vec2 pressureForce = PressureForceAt(i);
         vec2 acceleration = pressureForce / m_densities[i];
         m_velocities[i] += acceleration * _dt ;
+        m_velocities[i] += ViscosityForceAt(i) * _dt;
         m_velocities[i] = ClampVelocity(m_velocities[i]);
     });
     

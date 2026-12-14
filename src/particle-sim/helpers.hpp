@@ -12,27 +12,52 @@ namespace ParticleSim
 {
     inline float SmoothingInfluence(float _radius, float _dst)
     {
-        // 2D normalization of (r - d)^3: integral over the disk = pi * r^5 / 10
         float volume = glm::pi<float>() * glm::pow(_radius, 5.0f) / 10.0f;
         float value = glm::max(0.0f, _radius - _dst);
         return value * value * value / volume;
     }
-
-    // d/d(dst) of SmoothingInfluence: negative inside the radius (influence falls off with distance), 0 outside
+    
     inline float SmoothingInfluenceDerivative(float _radius, float _dst)
     {
         if (_dst >= _radius)
             return 0.0f;
-
+    
         float volume = glm::pi<float>() * glm::pow(_radius, 5.0f) / 10.0f;
         float value = _radius - _dst;
         return -3.0f * value * value / volume;
     }
-
+    
+    inline float ViscosityInfluence(float _radius, float _dst)
+    {
+        float volume = glm::pi<float>() * glm::pow(_radius, 5.0f) / 10.0f;
+        float value = glm::max(0.0f, _radius * _radius - _dst * _dst);
+        return value * value * value / volume;
+    }
+    
+    inline float NearDensityInfluence(float _radius, float _dst, float _scale)
+    {
+        if (_dst >= _radius) 
+            return 0.0f;
+        
+        // float scale = 10.0f / (glm::pi<float>() * _radius * _radius * _radius * _radius * _radius); // TODO precompute scale value
+        float v = _radius - _dst;
+        return v * v * v * _scale;
+    }
+    
+    inline float NearPressureDerivative(float _radius, float _dst, float _scale)
+    {
+        if (_dst >= _radius)
+            return 0.0f;
+        
+        // float scale = - 30.f / glm::pi<float>() * glm::pow(_radius, 5.0f); // TODO precompute scale value
+        float value = _radius - _dst;
+        return value * value * value * _scale;
+    }
+    
     inline void Density(vec3 _samplePoint, float _radius, std::vector<vec3> const& _particles, float& _density)
     {
         const float mass = 1;
-
+    
         for (vec3 const& p : _particles)
         {
             float dst = glm::distance(p, _samplePoint);
@@ -49,13 +74,13 @@ namespace ParticleSim
         float densityError = _density - _targetDensity;
         return _pressureMult * densityError;
     }
-    
-    inline float CalculateSharedPressureForce(float _density, float _oDensity, float _targetDensity, float _pressureMult)
-    {
-        float d1 = CalculatePressureForce(_density, _targetDensity, _pressureMult);
-        float d2 = CalculatePressureForce(_oDensity, _targetDensity, _pressureMult);
-        return (d1 + d2) * 0.5f;
-    }
+    //
+    // inline float CalculateSharedPressureForce(float _density, float _oDensity, float _targetDensity, float _pressureMult)
+    // {
+    //     float d1 = CalculatePressureForce(_density, _targetDensity, _pressureMult);
+    //     float d2 = CalculatePressureForce(_oDensity, _targetDensity, _pressureMult);
+    //     return (d1 + d2) * 0.5f;
+    // }
     
     inline ivec2 PositionToCellCoordinates(vec2 _pos, float _radius)
     {

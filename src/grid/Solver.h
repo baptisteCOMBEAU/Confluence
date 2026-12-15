@@ -19,9 +19,7 @@ struct SolverParams
     float diffusion = 0.0f;
     int iterations = 20;
     LinearSolver linearSolver = LinearSolver::RedBlackGaussSeidel;
-    // Sur-relaxation (SOR) de la pression : p = (1 - w) p + w p_GS, dans ]0, 2[
-    // Rouge-noir seulement (Jacobi sur-relaxé diverge) ; 1 = Gauss-Seidel, résultat identique au bit près
-    float sorWeight = 1.0f;
+    float sorWeight = 1.0f; // Sur-relaxation (SOR) de la pression : p = (1 - w) p + w p_GS, dans ]0, 2[
 };
 
 // Nature du champ, qui fixe ses conditions aux limites

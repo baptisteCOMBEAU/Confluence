@@ -834,6 +834,66 @@ namespace
         }
     }
 
+    // Une tache transportée à travers la boîte garde mieux son maximum avec MacCormack, sans dépasser les bornes de départ
+    void Solver_MacCormackKeepsDetails()
+    {
+        auto peakAfterTransport = [](bool _macCormack) {
+            FluidGrid grid = MakeTunnel(64, 0.23f); // déplacement non entier : 1.47 cellule par pas
+            for (int j = 1; j <= 64; ++j)
+            {
+                for (int i = 1; i <= 64; ++i)
+                {
+                    float const dx = static_cast<float>(i) - 15.0f;
+                    float const dy = static_cast<float>(j) - 32.0f;
+                    grid.dens[grid.Index(i, j)] = std::exp(-(dx * dx + dy * dy) / 12.0f);
+                }
+            }
+
+            BandDispatcher dispatcher(nullptr, 1);
+            Solver solver(dispatcher);
+            SolverParams params;
+            params.macCormack = _macCormack;
+            for (int step = 0; step < 20; ++step)
+                solver.Step(grid, params, kDt);
+
+            float const low = *std::min_element(grid.dens.begin(), grid.dens.end());
+            CHECK(low >= 0.0f);
+            return *std::max_element(grid.dens.begin(), grid.dens.end());
+        };
+
+        float const semiLagrangian = peakAfterTransport(false);
+        float const macCormack = peakAfterTransport(true);
+        std::printf("       peak 1.000 -> semi-Lagrangian %.3f   MacCormack %.3f\n", semiLagrangian, macCormack);
+        CHECK(macCormack > semiLagrangian + 0.1f);
+        CHECK(macCormack <= 1.0f);
+    }
+
+    void Solver_MacCormackParallelMatchesSequential()
+    {
+        for (bool open : { false, true })
+        {
+            auto run = [open](BandDispatcher& _dispatcher) {
+                FluidGrid grid = open ? MakeTunnel(64, 0.25f) : FluidGrid(64);
+                grid.SetInflowDensity(20, 40, 0.0f, 1.0f);
+                grid.AddSolidCircle(vec2(32.0f, 30.0f), 6.0f);
+                SolverParams params;
+                params.viscosity = 0.0001f;
+                params.diffusion = 0.0001f;
+                params.macCormack = true;
+                RunScenario(grid, _dispatcher, params, 30);
+                return grid;
+            };
+
+            BandDispatcher sequentialDispatcher(nullptr, 1);
+            ThreadPool pool(4);
+            BandDispatcher parallelDispatcher(&pool, 13);
+            FluidGrid const sequential = run(sequentialDispatcher);
+            FluidGrid const parallel = run(parallelDispatcher);
+            CHECK(sequential.TotalDensity() > 0.0);
+            CHECK(FieldsEqual(sequential, parallel) && sequential.dens2 == parallel.dens2);
+        }
+    }
+
     void Solver_DiskShedsVortices()
     {
         constexpr int   kN        = 64;
@@ -922,6 +982,8 @@ int main()
     Run("Solver SOR with obstacles converges to same solution", Solver_SorWithObstaclesConvergesToSameSolution);
     Run("Solver open box keeps uniform flow", Solver_OpenBoxKeepsUniformFlow);
     Run("Solver open box projection conserves flux", Solver_OpenBoxProjectionConservesFlux);
+    Run("Solver MacCormack keeps details", Solver_MacCormackKeepsDetails);
+    Run("Solver MacCormack parallel == sequential", Solver_MacCormackParallelMatchesSequential);
     Run("Solver disk sheds vortices", Solver_DiskShedsVortices);
 
     return test::Finish();

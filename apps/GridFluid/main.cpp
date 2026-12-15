@@ -665,6 +665,8 @@ namespace
         if (_config.solver.linearSolver == LinearSolver::RedBlackGaussSeidel)
             ImGui::SliderFloat("SOR (w)", &_config.solver.sorWeight, kMinSorWeight, kMaxSorWeight, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 
+        ImGui::Checkbox("Advection MacCormack", &_config.solver.macCormack);
+
         ImGui::SeparatorText("Parallelisme");
         ImGui::Checkbox("Parallele", &_config.parallel);
         ImGui::BeginDisabled(!_config.parallel);

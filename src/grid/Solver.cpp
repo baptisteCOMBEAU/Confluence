@@ -142,6 +142,47 @@ namespace
         return (1.0f - s1) * left + s1 * right;
     }
 
+    // Point atteint en remontant depuis (_x, _y) ; valid = ni obstacle ni bord rencontré en chemin
+    struct TracedPoint
+    {
+        float x, y;
+        bool  valid;
+    };
+
+    TracedPoint Trace(FluidGrid const& _grid, std::uint8_t const* _solid, bool _obstacles, float _x, float _y, float _dx, float _dy,
+                      float _reach, float _maxPos)
+    {
+        float const x = _x - _dx;
+        float const y = _y - _dy;
+
+        // Écrit pour échouer sur NaN
+        bool const inside = x >= 0.5f && x <= _maxPos && y >= 0.5f && y <= _maxPos;
+        bool const valid = inside && (!_obstacles || FreePathFraction(_grid, _solid, _x, _y, _dx, _dy, _reach, _maxPos) >= 1.0f);
+        return { x, y, valid };
+    }
+
+    // MacCormack : _advected + ½ (_original − _roundTrip), borné par les quatre valeurs lues à l'aller
+    // (sinon la correction crée des extrema, donc des oscillations près des fronts)
+    float CorrectedValue(float _advected, float _original, float _roundTrip, float const* _field, std::size_t _i00, std::size_t _stride)
+    {
+        float const a = _field[_i00];
+        float const b = _field[_i00 + 1];
+        float const c = _field[_i00 + _stride];
+        float const d = _field[_i00 + _stride + 1];
+
+        float const low  = std::min(std::min(a, b), std::min(c, d));
+        float const high = std::max(std::max(a, b), std::max(c, d));
+        return std::clamp(_advected + 0.5f * (_original - _roundTrip), low, high);
+    }
+
+    // Coin de la maille lue par SampleFaces, mêmes bornes
+    std::size_t FaceStencil(FluidGrid const& _grid, float _x, float _y, float _xMax, float _yMax)
+    {
+        int const i0 = std::min(static_cast<int>(ClampRange(_x, 1.0f, _xMax)), static_cast<int>(_xMax) - 1);
+        int const j0 = std::min(static_cast<int>(ClampRange(_y, 1.0f, _yMax)), static_cast<int>(_yMax) - 1);
+        return _grid.Index(i0, j0);
+    }
+
     void ApplyScalarOuterBoundary(FluidGrid const& _grid, std::vector<float>& _x)
     {
         int const n = _grid.CellsPerSide();
@@ -560,7 +601,7 @@ void Solver::VelocityStep(FluidGrid& _grid, SolverParams const& _params, float _
     // Advection
     std::swap(_grid.u0, _grid.u);
     std::swap(_grid.v0, _grid.v);
-    AdvectVelocity(_grid, _dt);
+    AdvectVelocity(_grid, _params, _dt);
 
     // Projection
     ProjectVelocity(_grid, _params);
@@ -583,6 +624,9 @@ void Solver::DensityStep(FluidGrid& _grid, SolverParams const& _params, Boundary
 
     std::swap(_dens0, _dens);
     Advect(_grid, _b, _dens, _dens0, _grid.u, _grid.v, _dt);
+
+    if (_params.macCormack)
+        CorrectAdvectedScalar(_grid, _b, _dens, _dens0, _dt);
 }
 
 void Solver::AddVelocitySources(FluidGrid& _grid, float _dt)
@@ -632,7 +676,7 @@ void Solver::Diffuse(FluidGrid& _grid, SolverParams const& _params, Boundary _b,
     LinearSolve(_grid, _params, _b, _x, _x0, a, 1.0f + 4.0f * a);
 }
 
-void Solver::AdvectVelocity(FluidGrid& _grid, float _dt)
+void Solver::AdvectVelocity(FluidGrid& _grid, SolverParams const& _params, float _dt)
 {
     float* u = _grid.u.data();
     float* v = _grid.v.data();
@@ -706,6 +750,132 @@ void Solver::AdvectVelocity(FluidGrid& _grid, float _dt)
 
     SetBoundary(_grid, Boundary::VelocityX, _grid.u);
     SetBoundary(_grid, Boundary::VelocityY, _grid.v);
+
+    if (_params.macCormack)
+        CorrectAdvectedVelocity(_grid, _dt);
+}
+
+void Solver::CorrectAdvectedVelocity(FluidGrid& _grid, float _dt)
+{
+    // u0 / v0 : vitesse avant advection ; u / v : résultat semi-lagrangien
+    float const* u = _grid.u.data();
+    float const* v = _grid.v.data();
+    float const* u0 = _grid.u0.data();
+    float const* v0 = _grid.v0.data();
+    float* uOut = _grid.scratch.data();
+    float* vOut = _grid.div.data();
+
+    int const n = _grid.CellsPerSide();
+    std::size_t const stride = static_cast<std::size_t>(_grid.Stride());
+    float const nf = static_cast<float>(n);
+    float const dt0 = _dt * nf;
+    float const maxPos = nf + 0.5f;
+    int const lastFace = LastUnknownFaceColumn(_grid);
+    bool const obstacles = HasObstacles(_grid);
+    std::uint8_t const* solid = _grid.SolidMask().data();
+    std::uint8_t const* solidDistance = _grid.SolidDistance().data();
+
+    m_dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
+        for (int j = _rowBegin; j < _rowEnd; ++j)
+        {
+            // Faces verticales, au point (i − ½, j)
+            for (int i = 2; i <= lastFace; ++i)
+            {
+                std::size_t const idx = _grid.Index(i, j);
+                float const x = static_cast<float>(i) - 0.5f;
+                float const y = static_cast<float>(j);
+                float const dx = dt0 * u0[idx];
+                float const dy = dt0 * 0.25f * (v0[idx - 1] + v0[idx] + v0[idx - 1 + stride] + v0[idx + stride]);
+                float const reach = static_cast<float>(std::min(solidDistance[idx], solidDistance[idx - 1]));
+
+                TracedPoint const back = Trace(_grid, solid, obstacles, x, y, dx, dy, reach, maxPos);
+                TracedPoint const forth = Trace(_grid, solid, obstacles, x, y, -dx, -dy, reach, maxPos);
+
+                // Contre un bord ou un obstacle, l'aller-retour n'a pas de sens : on garde le semi-lagrangien
+                uOut[idx] = u[idx];
+                if (back.valid && forth.valid)
+                {
+                    float const roundTrip = SampleFaces(u, _grid, forth.x + 0.5f, forth.y, nf + 1.0f, nf);
+                    uOut[idx] = CorrectedValue(u[idx], u0[idx], roundTrip, u0, FaceStencil(_grid, back.x + 0.5f, back.y, nf + 1.0f, nf), stride);
+                }
+            }
+
+            // Faces horizontales, au point (i, j − ½)
+            if (j >= 2)
+            {
+                for (int i = 1; i <= n; ++i)
+                {
+                    std::size_t const idx = _grid.Index(i, j);
+                    float const x = static_cast<float>(i);
+                    float const y = static_cast<float>(j) - 0.5f;
+                    float const dx = dt0 * 0.25f * (u0[idx - stride] + u0[idx - stride + 1] + u0[idx] + u0[idx + 1]);
+                    float const dy = dt0 * v0[idx];
+                    float const reach = static_cast<float>(std::min(solidDistance[idx], solidDistance[idx - stride]));
+
+                    TracedPoint const back = Trace(_grid, solid, obstacles, x, y, dx, dy, reach, maxPos);
+                    TracedPoint const forth = Trace(_grid, solid, obstacles, x, y, -dx, -dy, reach, maxPos);
+
+                    vOut[idx] = v[idx];
+                    if (back.valid && forth.valid)
+                    {
+                        float const roundTrip = SampleFaces(v, _grid, forth.x, forth.y + 0.5f, nf, nf + 1.0f);
+                        vOut[idx] = CorrectedValue(v[idx], v0[idx], roundTrip, v0, FaceStencil(_grid, back.x, back.y + 0.5f, nf, nf + 1.0f), stride);
+                    }
+                }
+            }
+        }
+    });
+
+    std::swap(_grid.u, _grid.scratch);
+    std::swap(_grid.v, _grid.div);
+    SetBoundary(_grid, Boundary::VelocityX, _grid.u);
+    SetBoundary(_grid, Boundary::VelocityY, _grid.v);
+}
+
+void Solver::CorrectAdvectedScalar(FluidGrid& _grid, Boundary _b, std::vector<float>& _d, std::vector<float> const& _d0, float _dt)
+{
+    float const* d = _d.data();
+    float const* d0 = _d0.data();
+    float const* u = _grid.u.data();
+    float const* v = _grid.v.data();
+    float* out = _grid.scratch.data();
+
+    int const n = _grid.CellsPerSide();
+    std::size_t const stride = static_cast<std::size_t>(_grid.Stride());
+    float const dt0 = _dt * static_cast<float>(n);
+    float const maxPos = static_cast<float>(n) + 0.5f;
+    bool const obstacles = HasObstacles(_grid);
+    std::uint8_t const* solid = _grid.SolidMask().data();
+    std::uint8_t const* solidDistance = _grid.SolidDistance().data();
+
+    m_dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
+        for (int j = _rowBegin; j < _rowEnd; ++j)
+        {
+            for (int i = 1; i <= n; ++i)
+            {
+                std::size_t const idx = _grid.Index(i, j);
+                float const x = static_cast<float>(i);
+                float const y = static_cast<float>(j);
+                float const uc = 0.5f * (u[idx] + u[idx + 1]);
+                float const vc = 0.5f * (v[idx] + v[idx + stride]);
+                float const reach = static_cast<float>(solidDistance[idx]);
+
+                TracedPoint const back = Trace(_grid, solid, obstacles, x, y, dt0 * uc, dt0 * vc, reach, maxPos);
+                TracedPoint const forth = Trace(_grid, solid, obstacles, x, y, -dt0 * uc, -dt0 * vc, reach, maxPos);
+
+                out[idx] = d[idx];
+                if (back.valid && forth.valid)
+                {
+                    float const roundTrip = Interpolate(d, BackTrace(_grid, i, j, -uc, -vc, dt0, maxPos));
+                    std::size_t const stencil = _grid.Index(static_cast<int>(back.x), static_cast<int>(back.y));
+                    out[idx] = CorrectedValue(d[idx], d0[idx], roundTrip, d0, stencil, stride);
+                }
+            }
+        }
+    });
+
+    std::swap(_d, _grid.scratch);
+    SetBoundary(_grid, _b, _d);
 }
 
 void Solver::Advect(FluidGrid const& _grid, Boundary _b, std::vector<float>& _d, std::vector<float> const& _d0,

@@ -22,6 +22,9 @@ struct SolverParams
     // Sur-relaxation (SOR) de la pression : p = (1 - w) p + w p_GS, dans ]0, 2[
     // Rouge-noir seulement (Jacobi sur-relaxé diverge) ; 1 = Gauss-Seidel, résultat identique au bit près
     float sorWeight = 1.0f;
+    // Advection de MacCormack : corrige l'erreur du semi-lagrangien par un aller-retour. Moins de lissage,
+    // pour un pas environ deux fois plus long (en séquentiel, 20 itérations)
+    bool macCormack = false;
 };
 
 // Nature du champ, qui fixe ses conditions aux limites
@@ -59,10 +62,15 @@ private:
                  std::vector<float> const& _x0, float _coefficient, float _dt);
 
     // Advecte les faces u0 / v0 par elles-mêmes vers u / v
-    void AdvectVelocity(FluidGrid& _grid, float _dt);
+    void AdvectVelocity(FluidGrid& _grid, SolverParams const& _params, float _dt);
 
     void Advect(FluidGrid const& _grid, Boundary _b, std::vector<float>& _d, std::vector<float> const& _d0,
                 std::vector<float> const& _u, std::vector<float> const& _v, float _dt);
+
+    // Seconde passe de MacCormack, après l'advection semi-lagrangienne de _d0 vers _d (bords à jour)
+    // Utilisent scratch (et div pour la vitesse, recalculé par la projection suivante) comme destination
+    void CorrectAdvectedVelocity(FluidGrid& _grid, float _dt);
+    void CorrectAdvectedScalar(FluidGrid& _grid, Boundary _b, std::vector<float>& _d, std::vector<float> const& _d0, float _dt);
 
     // Projection de (grid.u, grid.v), pression dans grid.p
     void ProjectVelocity(FluidGrid& _grid, SolverParams const& _params);

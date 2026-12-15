@@ -19,14 +19,17 @@ struct SolverParams
     float diffusion = 0.0f;
     int iterations = 20;
     LinearSolver linearSolver = LinearSolver::RedBlackGaussSeidel;
+    // Sur-relaxation (SOR) de la pression : p = (1 - w) p + w p_GS, dans ]0, 2[
+    // Rouge-noir seulement (Jacobi sur-relaxé diverge) ; 1 = Gauss-Seidel, résultat identique au bit près
+    float sorWeight = 1.0f;
 };
 
-// Type de condition aux limites appliquée aux cellules fantômes
+// Nature du champ, qui fixe ses conditions aux limites
 enum class Boundary
 {
-    Scalar, // copie sa voisine (densité, pression)
-    VelocityX, // composante normale aux parois verticales annulée
-    VelocityY, // composante normale aux parois horizontales annulée
+    Scalar,    // centres de cellules : fantômes et solides copient leurs voisines (Neumann)
+    VelocityX, // faces verticales (grille MAC) : faces de paroi et touchant un solide nulles
+    VelocityY, // faces horizontales (grille MAC) : faces de paroi et touchant un solide nulles
 };
 
 class Solver
@@ -39,6 +42,7 @@ public:
 
     void Project(FluidGrid& _grid, SolverParams const& _params);
 
+    // Max |div| des cellules fluides, flux par face (exacte sur grille MAC, parois et obstacles compris)
     static float MaxDivergence(FluidGrid const& _grid, int _margin = 0);
 
 private:
@@ -52,7 +56,7 @@ private:
     void Diffuse(FluidGrid& _grid, SolverParams const& _params, Boundary _b, std::vector<float>& _x,
                  std::vector<float> const& _x0, float _coefficient, float _dt);
 
-    // Advecte u0 / v0 par eux-mêmes vers u / v 
+    // Advecte les faces u0 / v0 par elles-mêmes vers u / v
     void AdvectVelocity(FluidGrid& _grid, float _dt);
 
     void Advect(FluidGrid const& _grid, Boundary _b, std::vector<float>& _d, std::vector<float> const& _d0,
@@ -77,7 +81,7 @@ private:
     // Bords extérieurs seulement (fantômes et coins)
     static void SetOuterBoundary(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x);
 
-    // Réécrit les cellules solides à partir de leurs voisines fluides
+    // Scalaire : réécrit les cellules solides à partir de leurs voisines fluides ; vitesse : ferme leurs faces
     static void SetObstacleBoundary(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x);
 
     BandDispatcher& m_dispatcher;

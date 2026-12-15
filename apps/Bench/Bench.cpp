@@ -9,6 +9,7 @@
 //   --iterations 20          itérations du solveur linéaire par pas
 //   --viscosity 0            viscosité (défaut : celui de l'application)
 //   --diffusion 0            diffusion de la densité (défaut : celui de l'application)
+//   --sor 1                  poids de sur-relaxation de la pression, dans ]0, 2[ (rouge-noir seulement)
 //   --steps 100              pas mesurés (scaling, barrier, determinism)
 //   --warmup 10              pas de chauffe non mesurés
 //   --conv-size 128          taille de grille pour convergence
@@ -71,6 +72,7 @@ namespace
         int                   iterations       = 20;
         float                 viscosity        = 0.0f;
         float                 diffusion        = 0.0f;
+        float                 sorWeight        = 1.0f;
         int                   steps            = 100;
         int                   warmup           = 10;
         int                   convergenceSize  = 128;
@@ -115,6 +117,7 @@ namespace
             else if (name == "--iterations") _options.iterations = std::max(1, std::atoi(value.c_str()));
             else if (name == "--viscosity")  _options.viscosity = static_cast<float>(std::atof(value.c_str()));
             else if (name == "--diffusion")  _options.diffusion = static_cast<float>(std::atof(value.c_str()));
+            else if (name == "--sor")        _options.sorWeight = static_cast<float>(std::atof(value.c_str()));
             else if (name == "--steps")      _options.steps = std::max(1, std::atoi(value.c_str()));
             else if (name == "--warmup")     _options.warmup = std::max(0, std::atoi(value.c_str()));
             else if (name == "--conv-size")  _options.convergenceSize = std::max(8, std::atoi(value.c_str()));
@@ -131,7 +134,9 @@ namespace
                             || _options.mode == "convergence" || _options.mode == "determinism";
         bool const knownSolver = _options.solver == "both" || _options.solver == "jacobi" || _options.solver == "rbgs";
 
-        if (!knownMode || !knownSolver || _options.sizes.empty() || _options.bandsPerThread.empty())
+        bool const validSor = _options.sorWeight > 0.0f && _options.sorWeight < 2.0f;
+
+        if (!knownMode || !knownSolver || !validSor || _options.sizes.empty() || _options.bandsPerThread.empty())
         {
             std::fprintf(stderr, "Usage : ConfluenceBench [all|scaling|barrier|convergence|determinism] [options]\n");
             return false;
@@ -269,6 +274,7 @@ namespace
     {
         float viscosity = 0.0f;
         float diffusion = 0.0f;
+        float sorWeight = 1.0f; // ignoré par Jacobi
     };
     Physics g_physics;
 
@@ -279,6 +285,7 @@ namespace
         params.diffusion    = g_physics.diffusion;
         params.iterations   = _iterations;
         params.linearSolver = _solver;
+        params.sorWeight    = g_physics.sorWeight;
         return params;
     }
 
@@ -455,8 +462,7 @@ namespace
 
     // --- 3. Convergence de la projection -------------------------------------------
 
-    // Champ lisse à divergence non nulle. Pas de bruit : les modes en damier de la divergence centrée
-    // ne sont pas vus par le Laplacien à 5 points, ils masqueraient la convergence
+    // Champ lisse à divergence non nulle, posé sur les faces (grille MAC) ; les faces fermées sont remises à zéro par Project
     void InitDivergentField(FluidGrid& _grid)
     {
         int const   n  = _grid.CellsPerSide();
@@ -520,19 +526,21 @@ namespace
     double MaxDivergenceFarFromSolids(FluidGrid const& _grid, std::vector<int> const& _distance, int _minDistance, int _margin)
     {
         int const n = _grid.CellsPerSide();
-        float const scale = 0.5f * static_cast<float>(n);
+        std::size_t const stride = static_cast<std::size_t>(_grid.Stride());
+        float const scale = static_cast<float>(n);
         double maxDiv = 0.0;
 
         for (int j = 1 + _margin; j <= n - _margin; ++j)
         {
             for (int i = 1 + _margin; i <= n - _margin; ++i)
             {
-                if (_distance[_grid.Index(i, j)] < _minDistance)
+                std::size_t const idx = _grid.Index(i, j);
+                if (_distance[idx] < _minDistance)
                     continue;
 
-                float const dudx = _grid.u[_grid.Index(i + 1, j)] - _grid.u[_grid.Index(i - 1, j)];
-                float const dvdy = _grid.v[_grid.Index(i, j + 1)] - _grid.v[_grid.Index(i, j - 1)];
-                maxDiv = std::max(maxDiv, static_cast<double>(std::abs(scale * (dudx + dvdy))));
+                // Divergence MAC : flux par les quatre faces de la cellule
+                float const flux = (_grid.u[idx + 1] - _grid.u[idx]) + (_grid.v[idx + stride] - _grid.v[idx]);
+                maxDiv = std::max(maxDiv, static_cast<double>(std::abs(scale * flux)));
             }
         }
         return maxDiv;
@@ -543,11 +551,11 @@ namespace
         int const n = _options.convergenceSize;
         int const threads = _options.maxThreads;
         constexpr int kRepeats = 5;
-        constexpr int kFarDistance = 4; // la couche de 2-3 cellules autour des obstacles est mesurée à part
+        constexpr int kFarDistance = 4; // loin des obstacles, pour comparer avec la mesure complète (égales sur grille MAC)
         int const iterationCounts[] = { 1, 2, 5, 10, 20, 40, 80, 160, 320, 640, 1280 };
         double const targets[] = { 1e-1, 3e-2, 1e-2 };
 
-        std::printf("\n=== Convergence de la projection (N=%d, %d threads) ===\n", n, threads);
+        std::printf("\n=== Convergence de la projection (N=%d, %d threads, SOR w=%.2f) ===\n", n, threads, g_physics.sorWeight);
         std::printf("max |div| : Solver::MaxDivergence ; loin : a distance >= %d de tout solide\n", kFarDistance);
         std::ofstream csv = OpenCsv(_options, "bench_convergence.csv",
                                     "n,obstacles,solver,iterations,median_ms,max_div,max_div_far,initial_div,initial_div_far,ratio_far");
@@ -723,6 +731,7 @@ int main(int _argc, char** _argv)
 #endif
     g_physics.viscosity = options.viscosity;
     g_physics.diffusion = options.diffusion;
+    g_physics.sorWeight = options.sorWeight;
 
     std::printf("ConfluenceBench : %d threads materiels, max teste %d\n", HardwareThreads(), options.maxThreads);
 

@@ -26,6 +26,11 @@ namespace
     constexpr char const* kGridNames = "64\0" "128\0" "256\0" "512\0";
     constexpr int   kMaxStepsPerFrame = 4;    
     constexpr float kTimingSmoothing  = 0.05f;
+    constexpr float kMinSorWeight     = 1.0f;     // 1 = Gauss-Seidel
+    constexpr float kMaxSorWeight     = 1.95f;    // le solveur refuse >= 2
+    // Grille MAC, N=128, 20 itérations par pas avec départ à chaud, obstacles : max|div| moyen 0.79 contre 1.31 en GS ;
+    // 1.9 dépasse (3.37) à ce nombre d'itérations
+    constexpr float kDefaultSorWeight = 1.8f;
 
     constexpr int kDefaultThreads        = 4;
     constexpr int kDefaultBandsPerThread = 1;
@@ -49,7 +54,7 @@ namespace
         int          gridIndex     = 1;
         float        dt            = 0.1f;    // temps simulé par pas
         float        stepsPerSec   = 60.0f;   // cadence réelle de l'horloge
-        SolverParams solver        = {};
+        SolverParams solver        = { .sorWeight = kDefaultSorWeight };
         bool         parallel      = false;
         int          threads       = std::min(kDefaultThreads, HardwareThreads());
         int          bandsPerThread = kDefaultBandsPerThread;
@@ -332,8 +337,9 @@ namespace
                 if (_grid.IsSolid(idx))
                     continue;
 
+                // Grille MAC : vitesse au centre reconstituée depuis les faces
                 vec2 const        center = _view.CellCenter(i, j, n);
-                Draw::Line(center, center + scale * vec2(_grid.u[idx], _grid.v[idx]), ORANGE);
+                Draw::Line(center, center + scale * _grid.CellVelocity(idx), ORANGE);
             }
         }
     }
@@ -383,6 +389,10 @@ namespace
         int linear = static_cast<int>(_config.solver.linearSolver);
         if (ImGui::Combo("Solveur", &linear, "Jacobi\0Red-Black Gauss-Seidel\0"))
             _config.solver.linearSolver = static_cast<LinearSolver>(linear);
+
+        // Jacobi sur-relaxé diverge : le poids ne s'applique qu'au rouge-noir
+        if (_config.solver.linearSolver == LinearSolver::RedBlackGaussSeidel)
+            ImGui::SliderFloat("SOR (w)", &_config.solver.sorWeight, kMinSorWeight, kMaxSorWeight, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 
         ImGui::SeparatorText("Parallelisme");
         ImGui::Checkbox("Parallele", &_config.parallel);

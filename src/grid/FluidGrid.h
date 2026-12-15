@@ -76,7 +76,15 @@ struct FluidGrid
     std::vector<std::uint8_t> const& SolidDistance() const { return m_solidDistance; }
     int ThinObstacleCellCount() const { return m_thinObstacleCount; }
 
-    // Current
+    // Vitesse au centre de la cellule = moyenne des deux faces opposées
+    vec2 CellVelocity(std::size_t _idx) const
+    {
+        std::size_t const stride = static_cast<std::size_t>(Stride());
+        return vec2(0.5f * (u[_idx] + u[_idx + 1]), 0.5f * (v[_idx] + v[_idx + stride]));
+    }
+
+    // Grille décalée (MAC) : u[Index(i, j)] = face gauche de (i, j), v[Index(i, j)] = face basse.
+    // Les faces droite / haute de la dernière cellule tombent dans la colonne / ligne fantôme N + 1
     std::vector<float> u, v, dens;
     // Sources
     std::vector<float> u0, v0, dens0;

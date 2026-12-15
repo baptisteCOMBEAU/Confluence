@@ -1,4 +1,8 @@
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <stdexcept>
 
 #include <vector>
 
@@ -129,7 +133,8 @@ namespace
     constexpr int kWallMargin = 2; // cellules contre les parois exclues
 
     // Divergence intérieure résiduelle après projection de FillDivergentVelocity
-    float InteriorDivergenceAfterProjection(int _cellsPerSide, LinearSolver _linear, int _iterations, float* _before = nullptr)
+    float InteriorDivergenceAfterProjection(int _cellsPerSide, LinearSolver _linear, int _iterations, float* _before = nullptr,
+                                            float _sorWeight = 1.0f)
     {
         FluidGrid grid(_cellsPerSide);
         FillDivergentVelocity(grid);
@@ -142,6 +147,7 @@ namespace
         SolverParams params;
         params.linearSolver = _linear;
         params.iterations = _iterations;
+        params.sorWeight = _sorWeight;
 
         solver.Project(grid, params);
 
@@ -161,14 +167,25 @@ namespace
         }
     }
 
-    void Solver_ProjectionResidualShrinksWithResolution()
+    // Grille MAC : D∘G est le Laplacien résolu, le résidu tend vers zéro jusque contre les parois
+    void Solver_ProjectionIsExactUpToWalls()
     {
-        float const coarse = InteriorDivergenceAfterProjection(32, LinearSolver::RedBlackGaussSeidel, 2000);
-        float const fine   = InteriorDivergenceAfterProjection(64, LinearSolver::RedBlackGaussSeidel, 4000);
+        FluidGrid grid(32);
+        FillDivergentVelocity(grid);
 
-        std::printf("       N=32: %.5f   N=64: %.5f\n", coarse, fine);
+        BandDispatcher dispatcher(nullptr, 1);
+        Solver solver(dispatcher);
 
-        CHECK(fine < 0.6f * coarse);
+        solver.Project(grid, SolverParams{ 0.0f, 0.0f, 0, LinearSolver::RedBlackGaussSeidel });
+        float const before = Solver::MaxDivergence(grid);
+
+        SolverParams params;
+        params.iterations = 2000;
+        solver.Project(grid, params);
+        float const after = Solver::MaxDivergence(grid);
+
+        std::printf("       max|div| with walls %.3f -> %.2e\n", before, after);
+        CHECK(after < 1e-4f * before);
     }
 
     void Solver_RedBlackConvergesFasterThanJacobi()
@@ -268,14 +285,19 @@ namespace
 
         BandDispatcher dispatcher(nullptr, 1);
         Solver solver(dispatcher);
-        solver.Step(grid, SolverParams{}, kDt);
+        SolverParams params;
+        params.iterations = 1000; // pression convergée : on teste la condition aux limites, pas le solveur
+        solver.Step(grid, params, kDt);
 
-        // Paroi verticale : u fantôme = −u voisin -> vitesse normale nulle sur la paroi
+        // Grille MAC : les faces de paroi portent la vitesse normale, nulle
         for (int k = 1; k <= 16; ++k)
         {
-            CHECK(grid.u[grid.Index(0, k)] == -grid.u[grid.Index(1, k)]);
-            CHECK(grid.u[grid.Index(17, k)] == -grid.u[grid.Index(16, k)]);
+            CHECK(grid.u[grid.Index(1, k)] == 0.0f && grid.u[grid.Index(17, k)] == 0.0f);
+            CHECK(grid.v[grid.Index(k, 1)] == 0.0f && grid.v[grid.Index(k, 17)] == 0.0f);
         }
+
+        // Le fluide poussé contre la paroi droite ne la traverse pas : aucune cellule ne se remplit ni ne se vide
+        CHECK(Solver::MaxDivergence(grid) < 1e-2f);
     }
 
     void Solver_ParallelMatchesSequentialBitwise()
@@ -322,7 +344,429 @@ namespace
 
         CHECK(FieldsEqual(first, second));
     }
-} 
+
+    // --- Obstacles ----------------------------------------------------------------
+
+    int CountSolidCells(FluidGrid const& _grid)
+    {
+        int count = 0;
+        for (int j = 1; j <= _grid.CellsPerSide(); ++j)
+        {
+            for (int i = 1; i <= _grid.CellsPerSide(); ++i)
+            {
+                if (_grid.IsSolid(i, j))
+                    ++count;
+            }
+        }
+        return count;
+    }
+
+    // Densité totale des cellules fluides de colonne >= _firstColumn
+    double DensityFromColumn(FluidGrid const& _grid, int _firstColumn)
+    {
+        double total = 0.0;
+        for (int j = 1; j <= _grid.CellsPerSide(); ++j)
+        {
+            for (int i = _firstColumn; i <= _grid.CellsPerSide(); ++i)
+            {
+                if (!_grid.IsSolid(i, j))
+                    total += _grid.dens[_grid.Index(i, j)];
+            }
+        }
+        return total;
+    }
+
+    // Divergence MAC d'une cellule : flux sortant par ses quatre faces, / h
+    float CellDivergence(FluidGrid const& _grid, std::size_t _idx)
+    {
+        std::size_t const stride = static_cast<std::size_t>(_grid.Stride());
+        float const flux = (_grid.u[_idx + 1] - _grid.u[_idx]) + (_grid.v[_idx + stride] - _grid.v[_idx]);
+        return static_cast<float>(_grid.CellsPerSide()) * flux;
+    }
+
+    // Max |div| des cellules fluides dont la distance de Tchebychev au solide est dans [_minDistance, _maxDistance],
+    // parois extérieures comprises (aucune marge)
+    float MaxDivergenceAtSolidDistance(FluidGrid const& _grid, int _minDistance, int _maxDistance)
+    {
+        int const n = _grid.CellsPerSide();
+        float maxDiv = 0.0f;
+
+        for (int j = 1; j <= n; ++j)
+        {
+            for (int i = 1; i <= n; ++i)
+            {
+                std::size_t const idx = _grid.Index(i, j);
+                int const d = _grid.SolidDistance()[idx];
+                if (_grid.IsSolid(idx) || d < _minDistance || d > _maxDistance)
+                    continue;
+
+                maxDiv = std::max(maxDiv, std::abs(CellDivergence(_grid, idx)));
+            }
+        }
+        return maxDiv;
+    }
+
+    void FluidGrid_SetSolidIgnoresGhostCells()
+    {
+        FluidGrid grid(8);
+        grid.SetSolid(0, 3, true);
+        grid.SetSolid(3, 9, true);
+        grid.UpdateObstacles();
+
+        CHECK(!grid.IsSolid(0, 3) && !grid.IsSolid(3, 9));
+        CHECK(grid.ObstacleCells().empty());
+    }
+
+    void FluidGrid_ObstacleMaskListsFluidNeighbours()
+    {
+        FluidGrid grid(8);
+        grid.SetSolid(4, 4, true); // isolée : fluide des 4 côtés
+        grid.SetSolid(1, 1, true); // coin : les fantômes ne comptent pas comme fluide
+        grid.UpdateObstacles();
+
+        CHECK(grid.ObstacleCells().size() == 2u);
+
+        for (ObstacleCell const& cell : grid.ObstacleCells())
+        {
+            if (cell.idx == grid.Index(4, 4))
+                CHECK(cell.fluidMask == (FluidLeft | FluidRight | FluidDown | FluidUp));
+            else
+                CHECK(cell.idx == grid.Index(1, 1) && cell.fluidMask == (FluidRight | FluidUp));
+        }
+
+        // (4, 4) est fluide de part et d'autre ; (1, 1) non
+        CHECK(grid.ThinObstacleCellCount() == 1);
+    }
+
+    void FluidGrid_NewSolidCellsAreZeroedAndRejectSources()
+    {
+        FluidGrid grid(8);
+        std::size_t const idx = grid.Index(5, 5);
+        grid.dens[idx] = 3.0f;
+        grid.u[idx] = 1.0f;
+        grid.p[idx] = 2.0f;
+        grid.AddDensitySource(5, 5, 4.0f); // posée avant l'obstacle, dans la même image
+
+        grid.SetSolid(5, 5, true);
+        grid.UpdateObstacles();
+
+        CHECK(grid.dens[idx] == 0.0f && grid.u[idx] == 0.0f && grid.p[idx] == 0.0f && grid.dens0[idx] == 0.0f);
+
+        grid.AddDensitySource(5, 5, 4.0f);
+        grid.AddVelocitySource(5, 5, vec2(1.0f));
+        CHECK(grid.dens0[idx] == 0.0f && grid.u0[idx] == 0.0f);
+    }
+
+    void FluidGrid_FluidBoundaryCellsSurroundBlock()
+    {
+        FluidGrid grid(8);
+        grid.AddSolidRect(4, 4, 5, 5);
+        grid.UpdateObstacles();
+
+        std::vector<std::size_t> const& cells = grid.FluidBoundaryCells();
+        std::vector<std::size_t> const& rowStart = grid.FluidBoundaryRowStart();
+
+        // 2 cellules par côté du bloc 2x2, sur les lignes 3 à 6
+        CHECK(cells.size() == 8u);
+        CHECK(rowStart[9] == cells.size());
+
+        for (int j = 1; j <= 8; ++j)
+        {
+            std::size_t const expected = (j >= 3 && j <= 6) ? 2u : 0u;
+            CHECK(rowStart[static_cast<std::size_t>(j) + 1] - rowStart[static_cast<std::size_t>(j)] == expected);
+        }
+
+        for (std::size_t idx : cells)
+            CHECK(!grid.IsSolid(idx));
+
+        // Retirer l'obstacle vide toutes les listes
+        grid.ClearObstacles();
+        grid.UpdateObstacles();
+        CHECK(grid.ObstacleCells().empty() && grid.FluidBoundaryCells().empty());
+    }
+
+    void FluidGrid_SolidDistanceIsChebyshev()
+    {
+        FluidGrid grid(16);
+        grid.SetSolid(8, 8, true);
+        grid.UpdateObstacles();
+
+        std::vector<std::uint8_t> const& distance = grid.SolidDistance();
+        CHECK(distance[grid.Index(8, 8)] == 0);
+        CHECK(distance[grid.Index(9, 9)] == 1);
+        CHECK(distance[grid.Index(10, 9)] == 2);
+        CHECK(distance[grid.Index(4, 12)] == 4);
+        CHECK(distance[grid.Index(1, 16)] == 8);
+        CHECK(distance[grid.Index(0, 8)] == 255); // fantôme
+    }
+
+    void FluidGrid_SolidCircleHasNoThinCells()
+    {
+        for (float radius : { 1.5f, 2.0f, 2.7f, 4.0f, 6.3f })
+        {
+            for (vec2 center : { vec2(16.0f, 16.0f), vec2(16.5f, 15.3f), vec2(2.0f, 3.0f) })
+            {
+                FluidGrid grid(32);
+                grid.AddSolidCircle(center, radius);
+                grid.UpdateObstacles();
+
+                CHECK(CountSolidCells(grid) > 0);
+                CHECK(grid.ThinObstacleCellCount() == 0);
+
+                // Aucune cellule hors du disque
+                for (ObstacleCell const& cell : grid.ObstacleCells())
+                {
+                    float const i = static_cast<float>(cell.idx % static_cast<std::size_t>(grid.Stride()));
+                    float const j = static_cast<float>(cell.idx / static_cast<std::size_t>(grid.Stride()));
+                    CHECK((i - center.x) * (i - center.x) + (j - center.y) * (j - center.y) <= radius * radius);
+                }
+            }
+        }
+
+        // Trop petit pour garder une cellule avec voisines horizontale et verticale : tout est érodé
+        FluidGrid tiny(16);
+        tiny.AddSolidCircle(vec2(8.0f, 8.0f), 0.9f);
+        CHECK(CountSolidCells(tiny) == 0);
+    }
+
+    void FluidGrid_RemoveThinObstaclesKeepsThickOnes()
+    {
+        FluidGrid grid(16);
+        grid.AddSolidRect(5, 3, 5, 10);   // mur vertical d'une cellule : fuit
+        grid.AddSolidRect(10, 10, 12, 12); // bloc 3x3 : garde
+        grid.AddSolidRect(1, 3, 1, 10);   // contre la paroi extérieure : pas de fluide à gauche, garde
+        for (int k = 0; k < 4; ++k)
+            grid.SetSolid(10 + k, 2 + k, true); // diagonale : retirée en cascade
+
+        int const removed = grid.RemoveThinObstacles();
+        grid.UpdateObstacles();
+
+        CHECK(removed == 8 + 4);
+        CHECK(grid.ThinObstacleCellCount() == 0);
+        CHECK(CountSolidCells(grid) == 9 + 8);
+        CHECK(grid.IsSolid(11, 11) && grid.IsSolid(1, 5) && !grid.IsSolid(5, 5));
+    }
+
+    void FluidGrid_CopyObstaclesFromResamples()
+    {
+        FluidGrid coarse(32);
+        coarse.AddSolidRect(9, 9, 16, 16);
+
+        FluidGrid fine(64);
+        fine.CopyObstaclesFrom(coarse);
+        CHECK(fine.IsSolid(17, 17) && fine.IsSolid(32, 32));
+        CHECK(!fine.IsSolid(16, 16) && !fine.IsSolid(33, 33));
+        CHECK(CountSolidCells(fine) == 16 * 16);
+
+        // Un mur de 2 cellules devient 1 cellule en divisant par 2 : retiré car il fuirait
+        FluidGrid source(64);
+        source.AddSolidRect(31, 10, 32, 50);
+        FluidGrid halved(32);
+        halved.CopyObstaclesFrom(source);
+        halved.UpdateObstacles();
+        CHECK(CountSolidCells(halved) == 0);
+
+        // La copie remplace les obstacles existants
+        FluidGrid target(32);
+        target.AddSolidRect(1, 1, 4, 4);
+        target.CopyObstaclesFrom(coarse);
+        CHECK(!target.IsSolid(2, 2) && target.IsSolid(10, 10));
+    }
+
+    void Solver_ThickWallBlocksDensityAndNormalVelocity()
+    {
+        constexpr int kN = 32;
+        constexpr int kWallFirst = 15;
+        constexpr int kWallLast = 18;
+
+        for (LinearSolver linear : { LinearSolver::RedBlackGaussSeidel, LinearSolver::Jacobi })
+        {
+            FluidGrid grid(kN);
+            grid.AddSolidRect(kWallFirst, 1, kWallLast, kN); // coupe le domaine en deux
+
+            BandDispatcher dispatcher(nullptr, 1);
+            Solver solver(dispatcher);
+            SolverParams params;
+            params.viscosity = 0.0001f;
+            params.diffusion = 0.0001f;
+            params.linearSolver = linear;
+
+            for (int step = 0; step < 60; ++step)
+            {
+                for (int j = 10; j <= 22; ++j)
+                {
+                    grid.AddDensitySource(8, j, 100.0f);
+                    grid.AddVelocitySource(8, j, vec2(20.0f, 0.0f)); // pousse vers le mur
+                }
+                solver.Step(grid, params, kDt);
+            }
+
+            double const left = DensityFromColumn(grid, 1) - DensityFromColumn(grid, kWallFirst);
+            double const right = DensityFromColumn(grid, kWallLast + 1);
+            std::printf("       %s: density left %.1f   right %.3g\n", linear == LinearSolver::Jacobi ? "Jacobi" : "RB-GS ", left, right);
+
+            CHECK(left > 0.0);
+            CHECK(right <= 1e-6 * left);
+
+            // Toutes les faces du mur sont fermées : celles qui le bordent (gauche de la 1re colonne,
+            // droite de la dernière) et celles à l'intérieur
+            for (int j = 1; j <= kN; ++j)
+            {
+                for (int i = kWallFirst; i <= kWallLast + 1; ++i)
+                    CHECK(grid.u[grid.Index(i, j)] == 0.0f);
+                for (int i = kWallFirst; i <= kWallLast; ++i)
+                    CHECK(grid.v[grid.Index(i, j)] == 0.0f);
+            }
+        }
+    }
+
+    void Solver_ProjectionRemovesDivergenceAroundObstacle()
+    {
+        constexpr int kFarFromSolid = 4; // comme le bench : la couche de 2-3 cellules est mesurée à part
+
+        for (LinearSolver linear : { LinearSolver::RedBlackGaussSeidel, LinearSolver::Jacobi })
+        {
+            FluidGrid grid(32);
+            grid.AddSolidRect(13, 12, 19, 20);
+            grid.UpdateObstacles();
+            FillDivergentVelocity(grid);
+
+            BandDispatcher dispatcher(nullptr, 1);
+            Solver solver(dispatcher);
+            SolverParams params;
+            params.linearSolver = linear;
+            params.iterations = 2000;
+
+            // 0 itération : applique seulement les conditions aux limites, pour mesurer l'état initial
+            solver.Project(grid, SolverParams{ 0.0f, 0.0f, 0, linear });
+            float const farBefore = MaxDivergenceAtSolidDistance(grid, kFarFromSolid, 255);
+            float const ringBefore = MaxDivergenceAtSolidDistance(grid, 2, kFarFromSolid - 1);
+            float const alongBefore = MaxDivergenceAtSolidDistance(grid, 1, 1);
+
+            solver.Project(grid, params);
+            float const farAfter = MaxDivergenceAtSolidDistance(grid, kFarFromSolid, 255);
+            float const ringAfter = MaxDivergenceAtSolidDistance(grid, 2, kFarFromSolid - 1);
+            float const alongAfter = MaxDivergenceAtSolidDistance(grid, 1, 1);
+
+            std::printf("       %s: far %.3f -> %.2e   ring d=2..%d %.3f -> %.2e   along solid %.3f -> %.2e\n",
+                        linear == LinearSolver::Jacobi ? "Jacobi" : "RB-GS ", farBefore, farAfter, kFarFromSolid - 1,
+                        ringBefore, ringAfter, alongBefore, alongAfter);
+
+            // Grille MAC : projection exacte partout, contre l'obstacle et les parois compris
+            CHECK(farAfter < 1e-3f * farBefore);
+            CHECK(ringAfter < 1e-3f * ringBefore);
+            CHECK(alongAfter < 1e-3f * alongBefore);
+        }
+    }
+
+    void Solver_SorConvergesFasterThanGaussSeidel()
+    {
+        constexpr int kIterations = 100;
+        float const gaussSeidel = InteriorDivergenceAfterProjection(32, LinearSolver::RedBlackGaussSeidel, kIterations);
+
+        for (float omega : { 1.5f, 1.7f, 1.85f })
+        {
+            float const sor = InteriorDivergenceAfterProjection(32, LinearSolver::RedBlackGaussSeidel, kIterations, nullptr, omega);
+            std::printf("       %d iterations: GS %.4f   SOR w=%.2f %.4f\n", kIterations, gaussSeidel, omega, sor);
+            CHECK(sor < 0.5f * gaussSeidel);
+        }
+    }
+
+    void Solver_SorWeightOutsideRangeThrows()
+    {
+        for (float omega : { 0.0f, 2.0f, -1.0f, std::nanf("") })
+        {
+            FluidGrid grid(8);
+            BandDispatcher dispatcher(nullptr, 1);
+            Solver solver(dispatcher);
+            SolverParams params;
+            params.sorWeight = omega;
+
+            bool thrown = false;
+            try
+            {
+                solver.Step(grid, params, kDt);
+            }
+            catch (std::invalid_argument const&)
+            {
+                thrown = true;
+            }
+            CHECK(thrown);
+        }
+    }
+
+    // Même solution convergée avec ou sans SOR : valide les valeurs Neumann précalculées aux bords d'obstacle
+    void Solver_SorWithObstaclesConvergesToSameSolution()
+    {
+        auto project = [](float _omega) {
+            FluidGrid grid(32);
+            grid.AddSolidRect(13, 12, 19, 20);
+            grid.AddSolidCircle(vec2(7.0f, 25.0f), 3.0f);
+            grid.UpdateObstacles();
+            FillDivergentVelocity(grid);
+
+            BandDispatcher dispatcher(nullptr, 1);
+            Solver solver(dispatcher);
+            SolverParams params;
+            params.iterations = 3000;
+            params.sorWeight = _omega;
+            solver.Project(grid, params);
+            return grid;
+        };
+
+        FluidGrid const reference = project(1.0f);
+        FluidGrid const relaxed = project(1.8f);
+
+        float maxDiff = 0.0f;
+        for (std::size_t idx = 0; idx < reference.CellCount(); ++idx)
+        {
+            if (reference.IsSolid(idx))
+                continue;
+            maxDiff = std::max({ maxDiff, std::abs(reference.u[idx] - relaxed.u[idx]), std::abs(reference.v[idx] - relaxed.v[idx]) });
+        }
+
+        std::printf("       max |u_GS - u_SOR| = %.2e\n", maxDiff);
+        CHECK(maxDiff < 1e-3f);
+    }
+
+    void Solver_ParallelMatchesSequentialWithObstacles()
+    {
+        auto addObstacles = [](FluidGrid& _grid) {
+            _grid.AddSolidCircle(vec2(32.0f, 30.0f), 6.0f);
+            _grid.AddSolidRect(40, 8, 43, 24);
+        };
+
+        struct Variant
+        {
+            LinearSolver linear;
+            float        omega;
+        };
+
+        for (Variant variant : { Variant{ LinearSolver::RedBlackGaussSeidel, 1.0f }, Variant{ LinearSolver::RedBlackGaussSeidel, 1.8f },
+                                 Variant{ LinearSolver::Jacobi, 1.0f } })
+        {
+            SolverParams params;
+            params.viscosity    = 0.0001f;
+            params.diffusion    = 0.0001f;
+            params.linearSolver = variant.linear;
+            params.sorWeight    = variant.omega;
+
+            FluidGrid sequential(64);
+            addObstacles(sequential);
+            BandDispatcher sequentialDispatcher(nullptr, 1);
+            RunScenario(sequential, sequentialDispatcher, params, 30);
+
+            FluidGrid parallel(64);
+            addObstacles(parallel);
+            ThreadPool     pool(4);
+            BandDispatcher parallelDispatcher(&pool, 13);
+            RunScenario(parallel, parallelDispatcher, params, 30);
+
+            CHECK(!sequential.ObstacleCells().empty());
+            CHECK(FieldsEqual(sequential, parallel));
+        }
+    }
+}
 
 int main()
 {
@@ -331,7 +775,7 @@ int main()
     Run("BandDispatcher covers every row exactly once", BandDispatcher_CoversEveryRowExactlyOnce);
     Run("BandDispatcher bands are balanced", BandDispatcher_BandsAreBalanced);
     Run("Solver projection removes divergence", Solver_ProjectionRemovesDivergence);
-    Run("Solver projection residual shrinks with resolution", Solver_ProjectionResidualShrinksWithResolution);
+    Run("Solver projection is exact up to walls", Solver_ProjectionIsExactUpToWalls);
     Run("Solver red-black converges faster than Jacobi", Solver_RedBlackConvergesFasterThanJacobi);
     Run("Solver conserves mass without velocity", Solver_MassConservedWithoutVelocity);
     Run("Solver advection with zero velocity is identity", Solver_AdvectionWithZeroVelocityIsIdentity);
@@ -339,6 +783,20 @@ int main()
     Run("Solver walls block normal velocity", Solver_WallsBlockNormalVelocity);
     Run("Solver parallel == sequential (bitwise)", Solver_ParallelMatchesSequentialBitwise);
     Run("Solver deterministic across runs", Solver_DeterministicAcrossRuns);
+    Run("FluidGrid SetSolid ignores ghost cells", FluidGrid_SetSolidIgnoresGhostCells);
+    Run("FluidGrid obstacle mask lists fluid neighbours", FluidGrid_ObstacleMaskListsFluidNeighbours);
+    Run("FluidGrid new solid cells are zeroed and reject sources", FluidGrid_NewSolidCellsAreZeroedAndRejectSources);
+    Run("FluidGrid fluid boundary cells surround block", FluidGrid_FluidBoundaryCellsSurroundBlock);
+    Run("FluidGrid solid distance is Chebyshev", FluidGrid_SolidDistanceIsChebyshev);
+    Run("FluidGrid solid circle has no thin cells", FluidGrid_SolidCircleHasNoThinCells);
+    Run("FluidGrid RemoveThinObstacles keeps thick ones", FluidGrid_RemoveThinObstaclesKeepsThickOnes);
+    Run("FluidGrid CopyObstaclesFrom resamples", FluidGrid_CopyObstaclesFromResamples);
+    Run("Solver thick wall blocks density and normal velocity", Solver_ThickWallBlocksDensityAndNormalVelocity);
+    Run("Solver projection removes divergence around obstacle", Solver_ProjectionRemovesDivergenceAroundObstacle);
+    Run("Solver parallel == sequential with obstacles", Solver_ParallelMatchesSequentialWithObstacles);
+    Run("Solver SOR converges faster than Gauss-Seidel", Solver_SorConvergesFasterThanGaussSeidel);
+    Run("Solver SOR weight outside ]0, 2[ throws", Solver_SorWeightOutsideRangeThrows);
+    Run("Solver SOR with obstacles converges to same solution", Solver_SorWithObstaclesConvergesToSameSolution);
 
     return test::Finish();
 }

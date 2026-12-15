@@ -4,13 +4,22 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 #include <utility>
+#include <vector>
 
 #include "grid/BandDispatcher.h"
 
+// Grille décalée (MAC), mêmes tableaux (N + 2)² que les champs scalaires :
+//   u[Index(i, j)] = composante x sur la face gauche de la cellule (i, j), au point (i − ½, j)
+//   v[Index(i, j)] = composante y sur la face basse de la cellule (i, j), au point (i, j − ½)
+// Faces de paroi (u colonnes 1 et N + 1, v lignes 1 et N + 1) et faces touchant un solide : vitesse nulle.
+// Divergence d'une cellule = (u[i+1] − u[i] + v[j+1] − v[j]) / h : avec le gradient par face, D∘G est exactement
+// le Laplacien à 5 points (Neumann aux faces fermées), la projection est donc exacte jusqu'aux parois.
+
 namespace
 {
-    // Clamp de position
+    // Clamp de position (champs scalaires, fantômes compris)
     float ClampSample(float _pos, float _maxPos)
     {
         // Guarde pour un possible NaN
@@ -20,18 +29,18 @@ namespace
         return _pos > _maxPos ? _maxPos : _pos;
     }
 
+    float ClampRange(float _value, float _min, float _max)
+    {
+        // NaN compris
+        if (!(_value >= _min))
+            return _min;
+
+        return _value > _max ? _max : _value;
+    }
+
     bool HasObstacles(FluidGrid const& _grid)
     {
         return !_grid.ObstacleCells().empty();
-    }
-
-    // Somme des différences centrées (u[i+1] − u[i−1]) + (v[j+1] − v[j−1])
-    float CentralDifferenceSum(FluidGrid const& _grid, float const* _u, float const* _v, int _i, int _j)
-    {
-        float const dudx = _u[_grid.Index(_i + 1, _j)] - _u[_grid.Index(_i - 1, _j)];
-        float const dvdy = _v[_grid.Index(_i, _j + 1)] - _v[_grid.Index(_i, _j - 1)];
-
-        return dudx + dvdy;
     }
 
     struct BilinearSample
@@ -62,37 +71,43 @@ namespace
         return sample;
     }
 
-    BilinearSample BackTraceAroundObstacles(FluidGrid const& _grid, std::uint8_t const* _solid, std::uint8_t const* _solidDistance,
-                                            int _i, int _j, float _u, float _v, float _dt0, float _maxPos)
+    // Fraction [0, 1] du déplacement (_dx, _dy) parcourable en remontant depuis (_x, _y) avant le premier solide.
+    // _reach : distance de Tchebychev au solide le plus proche du point de départ
+    float FreePathFraction(FluidGrid const& _grid, std::uint8_t const* _solid, float _x, float _y, float _dx, float _dy,
+                           float _reach, float _maxPos)
     {
-        float const dx = _dt0 * _u;
-        float const dy = _dt0 * _v;
-        float const distance = std::max(std::abs(dx), std::abs(dy));
+        float const distance = std::max(std::abs(_dx), std::abs(_dy));
 
-        float const reach = static_cast<float>(_solidDistance[_grid.Index(_i, _j)]);
-        if (!(distance > 0.5f) || distance + 1.0f < reach)
-            return BackTrace(_grid, _i, _j, _u, _v, _dt0, _maxPos);
+        // Tout le voisinage bilinéaire du point d'arrivée reste à distance < _reach : aucun solide possible
+        if (!(distance > 0.5f) || distance + 1.0f < _reach)
+            return 1.0f;
 
         float const maxChecks = static_cast<float>(_grid.CellsPerSide());
         int const checks = static_cast<int>(std::min(std::ceil(distance), maxChecks));
-        float fraction = 1.0f;
 
         for (int k = 1; k <= checks; ++k)
         {
             float const t = static_cast<float>(k) / static_cast<float>(checks);
-            float const x = ClampSample(static_cast<float>(_i) - t * dx, _maxPos);
-            float const y = ClampSample(static_cast<float>(_j) - t * dy, _maxPos);
+            float const x = ClampSample(_x - t * _dx, _maxPos);
+            float const y = ClampSample(_y - t * _dy, _maxPos);
 
             // Cellule la plus proche du point (les fantômes ne sont jamais solides)
             int const ci = static_cast<int>(x + 0.5f);
             int const cj = static_cast<int>(y + 0.5f);
 
             if (_solid[_grid.Index(ci, cj)] != 0)
-            {
-                fraction = static_cast<float>(k - 1) / static_cast<float>(checks);
-                break;
-            }
+                return static_cast<float>(k - 1) / static_cast<float>(checks);
         }
+
+        return 1.0f;
+    }
+
+    BilinearSample BackTraceAroundObstacles(FluidGrid const& _grid, std::uint8_t const* _solid, std::uint8_t const* _solidDistance,
+                                            int _i, int _j, float _u, float _v, float _dt0, float _maxPos)
+    {
+        float const reach = static_cast<float>(_solidDistance[_grid.Index(_i, _j)]);
+        float const fraction = FreePathFraction(_grid, _solid, static_cast<float>(_i), static_cast<float>(_j), _dt0 * _u, _dt0 * _v,
+                                                reach, _maxPos);
 
         return BackTrace(_grid, _i, _j, fraction * _u, fraction * _v, _dt0, _maxPos);
     }
@@ -106,18 +121,35 @@ namespace
         return _s.s0 * leftColumn + _s.s1 * rightColumn;
     }
 
-    void ApplyOuterBoundary(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x)
+    // Échantillon bilinéaire d'un champ de faces en coordonnées d'indices (_x, _y), bornées à [1, _xMax] × [1, _yMax]
+    float SampleFaces(float const* _field, FluidGrid const& _grid, float _x, float _y, float _xMax, float _yMax)
+    {
+        float const x = ClampRange(_x, 1.0f, _xMax);
+        float const y = ClampRange(_y, 1.0f, _yMax);
+
+        // La dernière face est atteinte avec un poids 1 sur la colonne / ligne de gauche + 1, jamais au-delà
+        int const i0 = std::min(static_cast<int>(x), static_cast<int>(_xMax) - 1);
+        int const j0 = std::min(static_cast<int>(y), static_cast<int>(_yMax) - 1);
+
+        float const s1 = x - static_cast<float>(i0);
+        float const t1 = y - static_cast<float>(j0);
+
+        float const left  = (1.0f - t1) * _field[_grid.Index(i0, j0)]     + t1 * _field[_grid.Index(i0, j0 + 1)];
+        float const right = (1.0f - t1) * _field[_grid.Index(i0 + 1, j0)] + t1 * _field[_grid.Index(i0 + 1, j0 + 1)];
+
+        return (1.0f - s1) * left + s1 * right;
+    }
+
+    void ApplyScalarOuterBoundary(FluidGrid const& _grid, std::vector<float>& _x)
     {
         int const n = _grid.CellsPerSide();
-        float const signX = _b == Boundary::VelocityX ? -1.0f : 1.0f;
-        float const signY = _b == Boundary::VelocityY ? -1.0f : 1.0f;
 
         for (int k = 1; k <= n; ++k)
         {
-            _x[_grid.Index(0, k)] = signX * _x[_grid.Index(1, k)];
-            _x[_grid.Index(n + 1, k)] = signX * _x[_grid.Index(n, k)];
-            _x[_grid.Index(k, 0)] = signY * _x[_grid.Index(k, 1)];
-            _x[_grid.Index(k, n + 1)] = signY * _x[_grid.Index(k, n)];
+            _x[_grid.Index(0, k)] = _x[_grid.Index(1, k)];
+            _x[_grid.Index(n + 1, k)] = _x[_grid.Index(n, k)];
+            _x[_grid.Index(k, 0)] = _x[_grid.Index(k, 1)];
+            _x[_grid.Index(k, n + 1)] = _x[_grid.Index(k, n)];
         }
 
         // Coins = moyenne des deux fantômes adjacents
@@ -125,6 +157,44 @@ namespace
         _x[_grid.Index(0, n + 1)] = 0.5f * (_x[_grid.Index(1, n + 1)] + _x[_grid.Index(0, n)]);
         _x[_grid.Index(n + 1, 0)] = 0.5f * (_x[_grid.Index(n, 0)] + _x[_grid.Index(n + 1, 1)]);
         _x[_grid.Index(n + 1, n + 1)] = 0.5f * (_x[_grid.Index(n, n + 1)] + _x[_grid.Index(n + 1, n)]);
+    }
+
+    // u : faces des parois gauche / droite nulles, rangées fantômes haut / bas copiées (glissement libre)
+    void ApplyVelocityXOuterBoundary(FluidGrid const& _grid, std::vector<float>& _u)
+    {
+        int const n = _grid.CellsPerSide();
+
+        for (int j = 0; j <= n + 1; ++j)
+        {
+            _u[_grid.Index(0, j)] = 0.0f;
+            _u[_grid.Index(1, j)] = 0.0f;
+            _u[_grid.Index(n + 1, j)] = 0.0f;
+        }
+
+        for (int i = 0; i <= n + 1; ++i)
+        {
+            _u[_grid.Index(i, 0)] = _u[_grid.Index(i, 1)];
+            _u[_grid.Index(i, n + 1)] = _u[_grid.Index(i, n)];
+        }
+    }
+
+    // v : faces des parois basse / haute nulles, colonnes fantômes gauche / droite copiées (glissement libre)
+    void ApplyVelocityYOuterBoundary(FluidGrid const& _grid, std::vector<float>& _v)
+    {
+        int const n = _grid.CellsPerSide();
+
+        for (int i = 0; i <= n + 1; ++i)
+        {
+            _v[_grid.Index(i, 0)] = 0.0f;
+            _v[_grid.Index(i, 1)] = 0.0f;
+            _v[_grid.Index(i, n + 1)] = 0.0f;
+        }
+
+        for (int j = 0; j <= n + 1; ++j)
+        {
+            _v[_grid.Index(0, j)] = _v[_grid.Index(1, j)];
+            _v[_grid.Index(n + 1, j)] = _v[_grid.Index(n, j)];
+        }
     }
 
     // Applique _fix à chaque cellule fluide de bord des lignes [_rowBegin, _rowEnd[
@@ -142,17 +212,6 @@ namespace
         }
     }
 
-    // Divergence avec réflexion de la vitesse normale contre les solides
-    float BoundaryDivergenceSum(float const* _u, float const* _v, std::uint8_t const* _solid, std::size_t _idx, std::size_t _stride)
-    {
-        float const uL = _solid[_idx - 1] != 0 ? -_u[_idx] : _u[_idx - 1];
-        float const uR = _solid[_idx + 1] != 0 ? -_u[_idx] : _u[_idx + 1];
-        float const vD = _solid[_idx - _stride] != 0 ? -_v[_idx] : _v[_idx - _stride];
-        float const vU = _solid[_idx + _stride] != 0 ? -_v[_idx] : _v[_idx + _stride];
-
-        return (uR - uL) + (vU - vD);
-    }
-
     // Poisson sans obstacle -> moyenne des 4 voisines
     float RelaxPressure(float const* _p, float const* _rhs, std::size_t _idx, std::size_t _stride)
     {
@@ -160,7 +219,7 @@ namespace
         return (_rhs[_idx] + sum) * 0.25f;
     }
 
-    // Poisson au contact d'un obstacle -> voisines solides ignorées (Neumann)
+    // Poisson au contact d'un obstacle -> faces fermées ignorées (Neumann)
     float RelaxPressureNeumann(float const* _p, float const* _rhs, std::uint8_t const* _solid, std::size_t _idx, std::size_t _stride)
     {
         std::size_t const neighbours[4] = { _idx - 1, _idx + 1, _idx - _stride, _idx + _stride };
@@ -181,32 +240,66 @@ namespace
         return count > 0 ? (_rhs[_idx] + sum) / static_cast<float>(count) : 0.0f;
     }
 
-    // 2e membre de Poisson = −h² × divergence = −0.5 × h × somme des différences centrées
+    // (1 − w) × ancienne + w × Gauss-Seidel ; w = 1 rend exactement _relaxed (0 × ancienne = 0)
+    float OverRelax(float _old, float _relaxed, float _omega)
+    {
+        return (1.0f - _omega) * _old + _omega * _relaxed;
+    }
+
+    // Cellule de la couleur traitée par la passe _color du rouge-noir
+    bool IsColor(FluidGrid const& _grid, std::size_t _idx, int _j, int _color)
+    {
+        int const i = static_cast<int>(_idx - _grid.Index(0, _j));
+        return ((i + _j + _color) & 1) == 0;
+    }
+
+    // Bornes des valeurs inconnues d'un champ : les faces de paroi sont fixées par les conditions aux limites
+    struct FieldRange
+    {
+        int firstColumn;
+        int firstRow;
+    };
+
+    FieldRange RangeOf(Boundary _b)
+    {
+        switch (_b)
+        {
+        case Boundary::VelocityX: return { 2, 1 };
+        case Boundary::VelocityY: return { 1, 2 };
+        case Boundary::Scalar:    break;
+        }
+        return { 1, 1 };
+    }
+
+    // Valeur fixée par un solide : la cellule pour un scalaire, une des deux cellules de part et d'autre pour une face
+    bool IsFixed(std::uint8_t const* _solid, Boundary _b, std::size_t _idx, std::size_t _stride)
+    {
+        switch (_b)
+        {
+        case Boundary::VelocityX: return _solid[_idx] != 0 || _solid[_idx - 1] != 0;
+        case Boundary::VelocityY: return _solid[_idx] != 0 || _solid[_idx - _stride] != 0;
+        case Boundary::Scalar:    break;
+        }
+        return _solid[_idx] != 0;
+    }
+
+    // 2e membre de Poisson = −h × somme des flux sortants (u[i+1] − u[i] + v[j+1] − v[j])
     void ComputeDivergence(BandDispatcher& _dispatcher, FluidGrid& _grid)
     {
         int const n = _grid.CellsPerSide();
         std::size_t const stride = static_cast<std::size_t>(_grid.Stride());
-        float const h = 1.0f / static_cast<float>(n);
-        float const rhsScale = -0.5f * h;
-        bool const obstacles = HasObstacles(_grid);
+        float const rhsScale = -1.0f / static_cast<float>(n);
 
         float const* u = _grid.u.data();
         float const* v = _grid.v.data();
         float* div = _grid.div.data();
-        std::uint8_t const* solid = _grid.SolidMask().data();
 
+        // Faces fermées nulles : pas de cas particulier aux parois ni aux obstacles
         _dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
             for (int j = _rowBegin; j < _rowEnd; ++j)
             {
                 for (std::size_t idx = _grid.Index(1, j), last = _grid.Index(n, j); idx <= last; ++idx)
-                    div[idx] = rhsScale * ((u[idx + 1] - u[idx - 1]) + (v[idx + stride] - v[idx - stride]));
-            }
-
-            if (obstacles)
-            {
-                ForEachFluidBoundaryCell(_grid, _rowBegin, _rowEnd, [&](std::size_t _idx, int) {
-                    div[_idx] = rhsScale * BoundaryDivergenceSum(u, v, solid, _idx, stride);
-                });
+                    div[idx] = rhsScale * ((u[idx + 1] - u[idx]) + (v[idx + stride] - v[idx]));
             }
         });
     }
@@ -218,6 +311,11 @@ namespace
         float const* rhs = _grid.div.data();
         std::uint8_t const* solid = _grid.SolidMask().data();
         bool const obstacles = HasObstacles(_grid);
+        float const omega = _params.sorWeight;
+
+        // Hors de ]0, 2[ le SOR diverge (NaN compris : la comparaison échoue)
+        if (!(omega > 0.0f && omega < 2.0f))
+            throw std::invalid_argument("Solver: sorWeight must be in ]0, 2[");
 
         for (int iteration = 0; iteration < _params.iterations; ++iteration)
         {
@@ -251,6 +349,21 @@ namespace
                 for (int color = 0; color < 2; ++color)
                 {
                     _dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
+                        // Valeurs Neumann calculées avant la boucle principale, qui écrase p aux cellules de bord :
+                        // elles ne lisent que l'autre couleur, inchangée pendant cette passe
+                        thread_local std::vector<float> boundaryValues;
+                        if (obstacles)
+                        {
+                            std::vector<std::size_t> const& rowStart = _grid.FluidBoundaryRowStart();
+                            boundaryValues.resize(rowStart[static_cast<std::size_t>(_rowEnd)] - rowStart[static_cast<std::size_t>(_rowBegin)]);
+
+                            ForEachFluidBoundaryCell(_grid, _rowBegin, _rowEnd, [&, k = std::size_t(0)](std::size_t _idx, int _j) mutable {
+                                if (IsColor(_grid, _idx, _j, color))
+                                    boundaryValues[k] = OverRelax(p[_idx], RelaxPressureNeumann(p, rhs, solid, _idx, stride), omega);
+                                ++k;
+                            });
+                        }
+
                         for (int j = _rowBegin; j < _rowEnd; ++j)
                         {
                             // Première colonne de la couleur sur cette ligne
@@ -259,83 +372,52 @@ namespace
                             for (int i = firstColumn; i <= n; i += 2)
                             {
                                 std::size_t const idx = _grid.Index(i, j);
-                                p[idx] = RelaxPressure(p, rhs, idx, stride);
+                                p[idx] = OverRelax(p[idx], RelaxPressure(p, rhs, idx, stride), omega);
                             }
                         }
 
                         if (obstacles)
                         {
-                            ForEachFluidBoundaryCell(_grid, _rowBegin, _rowEnd, [&](std::size_t _idx, int _j) {
-                                int const i = static_cast<int>(_idx - _grid.Index(0, _j));
-
-                                if (((i + _j + color) & 1) == 0)
-                                    p[_idx] = RelaxPressureNeumann(p, rhs, solid, _idx, stride);
+                            ForEachFluidBoundaryCell(_grid, _rowBegin, _rowEnd, [&, k = std::size_t(0)](std::size_t _idx, int _j) mutable {
+                                if (IsColor(_grid, _idx, _j, color))
+                                    p[_idx] = boundaryValues[k];
+                                ++k;
                             });
                         }
                     });
                 }
             }
 
-            ApplyOuterBoundary(_grid, Boundary::Scalar, _grid.p);
+            // Fantômes = copie : Neumann sur les parois extérieures
+            ApplyScalarOuterBoundary(_grid, _grid.p);
         }
     }
 
-    // Gradient centré = (p[+1] − p[−1]) / (2h), voisine solide remplacée par la cellule elle-même
+    // Gradient par face = (p[cellule] − p[cellule voisine]) / h. Les faces de paroi ne sont pas touchées ;
+    // les faces au contact d'un solide reçoivent une valeur que SetBoundary remet à zéro
     void SubtractPressureGradient(BandDispatcher& _dispatcher, FluidGrid& _grid)
     {
         int const n = _grid.CellsPerSide();
         std::size_t const stride = static_cast<std::size_t>(_grid.Stride());
-        float const h = 1.0f / static_cast<float>(n);
-        float const gradientScale = 0.5f / h;
-        bool const obstacles = HasObstacles(_grid);
+        float const gradientScale = static_cast<float>(n);
 
         float* u = _grid.u.data();
         float* v = _grid.v.data();
         float const* p = _grid.p.data();
-        std::uint8_t const* solid = _grid.SolidMask().data();
 
         _dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
-            // Les cellules de bord sont traitées à part 
-            thread_local std::vector<float> savedU;
-            thread_local std::vector<float> savedV;
-
-            std::vector<std::size_t> const& rowStart = _grid.FluidBoundaryRowStart();
-            if (obstacles)
-            {
-                std::size_t const first = rowStart[static_cast<std::size_t>(_rowBegin)];
-                std::size_t const last = rowStart[static_cast<std::size_t>(_rowEnd)];
-                savedU.resize(last - first);
-                savedV.resize(last - first);
-
-                ForEachFluidBoundaryCell(_grid, _rowBegin, _rowEnd, [&, k = std::size_t(0)](std::size_t _idx, int) mutable {
-                    savedU[k] = u[_idx];
-                    savedV[k] = v[_idx];
-                    ++k;
-                });
-            }
-
             for (int j = _rowBegin; j < _rowEnd; ++j)
             {
-                for (std::size_t idx = _grid.Index(1, j), last = _grid.Index(n, j); idx <= last; ++idx)
+                // Faces verticales intérieures : colonnes 2..N
+                for (std::size_t idx = _grid.Index(2, j), last = _grid.Index(n, j); idx <= last; ++idx)
+                    u[idx] -= gradientScale * (p[idx] - p[idx - 1]);
+
+                // Faces horizontales intérieures : lignes 2..N (la ligne j écrit la face basse de ses cellules)
+                if (j >= 2)
                 {
-                    u[idx] -= gradientScale * (p[idx + 1] - p[idx - 1]);
-                    v[idx] -= gradientScale * (p[idx + stride] - p[idx - stride]);
+                    for (std::size_t idx = _grid.Index(1, j), last = _grid.Index(n, j); idx <= last; ++idx)
+                        v[idx] -= gradientScale * (p[idx] - p[idx - stride]);
                 }
-            }
-
-            if (obstacles)
-            {
-                ForEachFluidBoundaryCell(_grid, _rowBegin, _rowEnd, [&, k = std::size_t(0)](std::size_t _idx, int) mutable {
-                    float const pc = p[_idx];
-                    float const pL = solid[_idx - 1] != 0 ? pc : p[_idx - 1];
-                    float const pR = solid[_idx + 1] != 0 ? pc : p[_idx + 1];
-                    float const pD = solid[_idx - stride] != 0 ? pc : p[_idx - stride];
-                    float const pU = solid[_idx + stride] != 0 ? pc : p[_idx + stride];
-
-                    u[_idx] = savedU[k] - gradientScale * (pR - pL);
-                    v[_idx] = savedV[k] - gradientScale * (pU - pD);
-                    ++k;
-                });
             }
         });
     }
@@ -360,7 +442,7 @@ void Solver::Project(FluidGrid& _grid, SolverParams const& _params)
 {
     _grid.UpdateObstacles();
 
-    // L'appelant a pu modifier l'intérieur
+    // L'appelant a pu modifier des faces fermées
     SetBoundary(_grid, Boundary::VelocityX, _grid.u);
     SetBoundary(_grid, Boundary::VelocityY, _grid.v);
 
@@ -370,25 +452,23 @@ void Solver::Project(FluidGrid& _grid, SolverParams const& _params)
 float Solver::MaxDivergence(FluidGrid const& _grid, int _margin)
 {
     int const n = _grid.CellsPerSide();
+    std::size_t const stride = static_cast<std::size_t>(_grid.Stride());
 
     int const first = 1 + std::max(0, _margin);
     int const last = n - std::max(0, _margin);
 
-    float const h = 1.0f / static_cast<float>(n);
-    float const divergenceScale = 0.5f / h;
+    float const divergenceScale = static_cast<float>(n);
     float maxDiv = 0.0f;
 
     for (int j = first; j <= last; ++j)
     {
         for (int i = first; i <= last; ++i)
         {
-            // La différence centrée lirait la réflexion, pas le fluide
-            bool const nearSolid = _grid.IsSolid(i, j) || _grid.IsSolid(i - 1, j) || _grid.IsSolid(i + 1, j)
-                                || _grid.IsSolid(i, j - 1) || _grid.IsSolid(i, j + 1);
-            if (nearSolid)
+            std::size_t const idx = _grid.Index(i, j);
+            if (_grid.IsSolid(idx))
                 continue;
 
-            float const div = divergenceScale * CentralDifferenceSum(_grid, _grid.u.data(), _grid.v.data(), i, j);
+            float const div = divergenceScale * ((_grid.u[idx + 1] - _grid.u[idx]) + (_grid.v[idx + stride] - _grid.v[idx]));
             maxDiv = std::max(maxDiv, std::abs(div));
         }
     }
@@ -454,6 +534,7 @@ void Solver::AddVelocitySources(FluidGrid& _grid, float _dt)
     float const* sv = _grid.v0.data();
     int const n = _grid.CellsPerSide();
 
+    // Les faces de paroi (colonne / ligne N + 1) restent nulles : SetBoundary suit
     m_dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
         for (int j = _rowBegin; j < _rowEnd; ++j)
         {
@@ -499,25 +580,64 @@ void Solver::AdvectVelocity(FluidGrid& _grid, float _dt)
     float const* u0 = _grid.u0.data();
     float const* v0 = _grid.v0.data();
     int const n = _grid.CellsPerSide();
+    std::size_t const stride = static_cast<std::size_t>(_grid.Stride());
 
-    float const dt0 = _dt * static_cast<float>(n);
-    float const maxPos = static_cast<float>(n) + 0.5f;
+    float const nf = static_cast<float>(n);
+    float const dt0 = _dt * nf;
+    float const maxPos = nf + 0.5f;
     bool const obstacles = HasObstacles(_grid);
     std::uint8_t const* solid = _grid.SolidMask().data();
     std::uint8_t const* solidDistance = _grid.SolidDistance().data();
 
+    // Remonte depuis (_x, _y) ; _reach = distance au solide des deux cellules de part et d'autre de la face
+    auto backTrace = [&](float _x, float _y, float _velX, float _velY, float _reach, float& _outX, float& _outY) {
+        float dx = dt0 * _velX;
+        float dy = dt0 * _velY;
+
+        if (obstacles)
+        {
+            float const fraction = FreePathFraction(_grid, solid, _x, _y, dx, dy, _reach, maxPos);
+            dx *= fraction;
+            dy *= fraction;
+        }
+
+        _outX = _x - dx;
+        _outY = _y - dy;
+    };
+
     m_dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
         for (int j = _rowBegin; j < _rowEnd; ++j)
         {
-            for (int i = 1; i <= n; ++i)
+            // Faces verticales intérieures, au point (i − ½, j)
+            for (int i = 2; i <= n; ++i)
             {
                 std::size_t const idx = _grid.Index(i, j);
-                BilinearSample const sample = obstacles
-                    ? BackTraceAroundObstacles(_grid, solid, solidDistance, i, j, u0[idx], v0[idx], dt0, maxPos)
-                    : BackTrace(_grid, i, j, u0[idx], v0[idx], dt0, maxPos);
+                float const velY = 0.25f * (v0[idx - 1] + v0[idx] + v0[idx - 1 + stride] + v0[idx + stride]);
+                float const reach = static_cast<float>(std::min(solidDistance[idx], solidDistance[idx - 1]));
 
-                u[idx] = Interpolate(u0, sample);
-                v[idx] = Interpolate(v0, sample);
+                float x = 0.0f;
+                float y = 0.0f;
+                backTrace(static_cast<float>(i) - 0.5f, static_cast<float>(j), u0[idx], velY, reach, x, y);
+
+                // Indices du champ u : la face i est au point x = i − ½
+                u[idx] = SampleFaces(u0, _grid, x + 0.5f, y, nf + 1.0f, nf);
+            }
+
+            // Faces horizontales intérieures, au point (i, j − ½)
+            if (j >= 2)
+            {
+                for (int i = 1; i <= n; ++i)
+                {
+                    std::size_t const idx = _grid.Index(i, j);
+                    float const velX = 0.25f * (u0[idx - stride] + u0[idx - stride + 1] + u0[idx] + u0[idx + 1]);
+                    float const reach = static_cast<float>(std::min(solidDistance[idx], solidDistance[idx - stride]));
+
+                    float x = 0.0f;
+                    float y = 0.0f;
+                    backTrace(static_cast<float>(i), static_cast<float>(j) - 0.5f, velX, v0[idx], reach, x, y);
+
+                    v[idx] = SampleFaces(v0, _grid, x, y + 0.5f, nf, nf + 1.0f);
+                }
             }
         }
     });
@@ -534,6 +654,7 @@ void Solver::Advect(FluidGrid const& _grid, Boundary _b, std::vector<float>& _d,
     float const* u = _u.data();
     float const* v = _v.data();
     int const n = _grid.CellsPerSide();
+    std::size_t const stride = static_cast<std::size_t>(_grid.Stride());
 
     float const dt0 = _dt * static_cast<float>(n);
     float const maxPos = static_cast<float>(n) + 0.5f;
@@ -547,9 +668,14 @@ void Solver::Advect(FluidGrid const& _grid, Boundary _b, std::vector<float>& _d,
             for (int i = 1; i <= n; ++i)
             {
                 std::size_t const idx = _grid.Index(i, j);
+
+                // Vitesse au centre = moyenne des deux faces opposées
+                float const uc = 0.5f * (u[idx] + u[idx + 1]);
+                float const vc = 0.5f * (v[idx] + v[idx + stride]);
+
                 BilinearSample const sample = obstacles
-                    ? BackTraceAroundObstacles(_grid, solid, solidDistance, i, j, u[idx], v[idx], dt0, maxPos)
-                    : BackTrace(_grid, i, j, u[idx], v[idx], dt0, maxPos);
+                    ? BackTraceAroundObstacles(_grid, solid, solidDistance, i, j, uc, vc, dt0, maxPos)
+                    : BackTrace(_grid, i, j, uc, vc, dt0, maxPos);
 
                 d[idx] = Interpolate(d0, sample);
             }
@@ -581,8 +707,9 @@ void Solver::LinearSolve(FluidGrid& _grid, SolverParams const& _params, Boundary
     int const n = _grid.CellsPerSide();
     int const stride = _grid.Stride();
     float const invC = 1.0f / _c;
+    FieldRange const range = RangeOf(_b);
 
-	// Relaxation de la cellule basée sur ses 4 voisines
+	// Relaxation de la valeur basée sur ses 4 voisines
     auto relax = [=](float const* _src, float const* _rhs, std::size_t _idx)
     {
         float const neighbourSum = _src[_idx - 1] + _src[_idx + 1] + _src[_idx - stride] + _src[_idx + stride];
@@ -599,10 +726,11 @@ void Solver::LinearSolve(FluidGrid& _grid, SolverParams const& _params, Boundary
             float const* src = _x.data();
             float* dst = _grid.scratch.data();
 
+            // Les valeurs fixées (parois, solides) sont réécrites par SetBoundary après l'échange
             m_dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
-                for (int j = _rowBegin; j < _rowEnd; ++j)
+                for (int j = std::max(_rowBegin, range.firstRow); j < _rowEnd; ++j)
                 {
-                    for (std::size_t idx = _grid.Index(1, j), last = _grid.Index(n, j); idx <= last; ++idx)
+                    for (std::size_t idx = _grid.Index(range.firstColumn, j), last = _grid.Index(n, j); idx <= last; ++idx)
                     {
                         dst[idx] = relax(src, x0, idx);
                     }
@@ -615,22 +743,23 @@ void Solver::LinearSolve(FluidGrid& _grid, SolverParams const& _params, Boundary
         {
             float* x = _x.data();
             std::uint8_t const* solid = _grid.SolidMask().data();
+            std::size_t const uStride = static_cast<std::size_t>(stride);
 
             // Une couleur ne lit que l'autre couleur
             for (int color = 0; color < 2; ++color)
             {
                 m_dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
-                    for (int j = _rowBegin; j < _rowEnd; ++j)
+                    for (int j = std::max(_rowBegin, range.firstRow); j < _rowEnd; ++j)
                     {
-                        // Première colonne de la couleur sur cette ligne
-                        int const firstColumn = 1 + ((j + color + 1) & 1);
+                        // Première colonne de la couleur sur cette ligne : (i + j + color) pair
+                        int const firstColumn = range.firstColumn + ((range.firstColumn + j + color) & 1);
 
                         for (int i = firstColumn; i <= n; i += 2)
                         {
                             std::size_t const idx = _grid.Index(i, j);
 
                             // En place : une valeur fausse ici serait lue par l'autre couleur
-                            if (solid[idx] != 0)
+                            if (IsFixed(solid, _b, idx, uStride))
                                 continue;
 
                             x[idx] = relax(x, x0, idx);
@@ -668,6 +797,29 @@ void Solver::SetObstacleBoundary(FluidGrid const& _grid, Boundary _b, std::vecto
     std::size_t const stride = static_cast<std::size_t>(_grid.Stride());
     float* x = _x.data();
 
+    switch (_b)
+    {
+    case Boundary::VelocityX:
+        // Obstacle immobile : ses faces gauche et droite sont fermées
+        for (ObstacleCell const& cell : _grid.ObstacleCells())
+        {
+            x[cell.idx] = 0.0f;
+            x[cell.idx + 1] = 0.0f;
+        }
+        return;
+
+    case Boundary::VelocityY:
+        for (ObstacleCell const& cell : _grid.ObstacleCells())
+        {
+            x[cell.idx] = 0.0f;
+            x[cell.idx + stride] = 0.0f;
+        }
+        return;
+
+    case Boundary::Scalar:
+        break;
+    }
+
     for (ObstacleCell const& cell : _grid.ObstacleCells())
     {
         std::size_t const idx = cell.idx;
@@ -684,34 +836,23 @@ void Solver::SetObstacleBoundary(FluidGrid const& _grid, Boundary _b, std::vecto
         bool const down = (cell.fluidMask & FluidDown) != 0;
         bool const up = (cell.fluidMask & FluidUp) != 0;
 
-        float const sumH = (left ? x[idx - 1] : 0.0f) + (right ? x[idx + 1] : 0.0f);
-        float const sumV = (down ? x[idx - stride] : 0.0f) + (up ? x[idx + stride] : 0.0f);
+        float const sum = (left ? x[idx - 1] : 0.0f) + (right ? x[idx + 1] : 0.0f) + (down ? x[idx - stride] : 0.0f)
+                        + (up ? x[idx + stride] : 0.0f);
+        float const count = static_cast<float>(left) + static_cast<float>(right) + static_cast<float>(down) + static_cast<float>(up);
 
-        float const countH = static_cast<float>(left) + static_cast<float>(right);
-        float const countV = static_cast<float>(down) + static_cast<float>(up);
-
-        switch (_b)
-        {
-        case Boundary::Scalar:
-            // Neumann 
-            x[idx] = (sumH + sumV) / (countH + countV);
-            break;
-
-        case Boundary::VelocityX:
-            // u est normale aux parois verticales ? Alors inversée, sinon copiée
-            x[idx] = countH > 0.0f ? -sumH / countH : sumV / countV;
-            break;
-
-        case Boundary::VelocityY:
-            x[idx] = countV > 0.0f ? -sumV / countV : sumH / countH;
-            break;
-        }
+        // Neumann : moyenne des voisines fluides
+        x[idx] = sum / count;
     }
 }
 
 void Solver::SetOuterBoundary(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x)
 {
-    ApplyOuterBoundary(_grid, _b, _x);
+    switch (_b)
+    {
+    case Boundary::VelocityX: ApplyVelocityXOuterBoundary(_grid, _x); return;
+    case Boundary::VelocityY: ApplyVelocityYOuterBoundary(_grid, _x); return;
+    case Boundary::Scalar:    ApplyScalarOuterBoundary(_grid, _x); return;
+    }
 }
 
 void Solver::SetBoundary(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x)

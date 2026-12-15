@@ -38,9 +38,13 @@ void FluidGrid::AddVelocitySource(int _i, int _j, vec2 _velocity)
     if (IsInterior(_i, _j) == false || IsSolid(_i, _j))
         return;
 
+    // Ajoutée aux deux faces opposées : la vitesse au centre augmente de _velocity
     std::size_t const idx = Index(_i, _j);
+    std::size_t const stride = static_cast<std::size_t>(Stride());
     u0[idx] += _velocity.x;
+    u0[idx + 1] += _velocity.x;
     v0[idx] += _velocity.y;
+    v0[idx + stride] += _velocity.y;
 }
 
 double FluidGrid::TotalDensity() const
@@ -310,6 +314,13 @@ void FluidGrid::UpdateObstacles()
 
             for (std::vector<float>* field : { &u, &v, &dens, &u0, &v0, &dens0, &scratch, &p, &div })
                 (*field)[idx] = 0.0f;
+
+            // Faces droite et haute (la gauche et la basse sont à idx) : fermées elles aussi
+            std::size_t const stride = static_cast<std::size_t>(Stride());
+            for (std::vector<float>* field : { &u, &u0 })
+                (*field)[idx + 1] = 0.0f;
+            for (std::vector<float>* field : { &v, &v0 })
+                (*field)[idx + stride] = 0.0f;
 
             std::uint8_t mask = 0;
             if (IsFluid(i - 1, j)) mask |= FluidLeft;

@@ -88,6 +88,8 @@ namespace ParticleSim
         std::vector<float> m_nearDensities;
         std::vector<vec2> m_velocities;
         
+        
+        
         float m_targetDensity = 1.0f;
         
         float m_pressureMultiplier = 1.0f;

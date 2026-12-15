@@ -19,13 +19,16 @@ struct SolverParams
     float diffusion = 0.0f;
     int iterations = 20;
     LinearSolver linearSolver = LinearSolver::RedBlackGaussSeidel;
-    float sorWeight = 1.0f; // Sur-relaxation (SOR) de la pression : p = (1 - w) p + w p_GS, dans ]0, 2[
+    // Sur-relaxation (SOR) de la pression : p = (1 - w) p + w p_GS, dans ]0, 2[
+    // Rouge-noir seulement (Jacobi sur-relaxé diverge) ; 1 = Gauss-Seidel, résultat identique au bit près
+    float sorWeight = 1.0f;
 };
 
 // Nature du champ, qui fixe ses conditions aux limites
 enum class Boundary
 {
     Scalar,    // centres de cellules : fantômes et solides copient leurs voisines (Neumann)
+    Scalar2,   // comme Scalar, avec l'entrée du second colorant en boîte ouverte
     VelocityX, // faces verticales (grille MAC) : faces de paroi et touchant un solide nulles
     VelocityY, // faces horizontales (grille MAC) : faces de paroi et touchant un solide nulles
 };
@@ -45,7 +48,8 @@ public:
 
 private:
     void VelocityStep(FluidGrid& _grid, SolverParams const& _params, float _dt);
-    void DensityStep(FluidGrid& _grid, SolverParams const& _params, float _dt);
+    void DensityStep(FluidGrid& _grid, SolverParams const& _params, Boundary _b, std::vector<float>& _dens,
+                     std::vector<float>& _dens0, float _dt);
 
     // u += dt * u0 et v += dt * v0 en une seule synchro
     void AddVelocitySources(FluidGrid& _grid, float _dt);
@@ -70,7 +74,7 @@ private:
     void LinearSolve(FluidGrid& _grid, SolverParams const& _params, Boundary _b, std::vector<float>& _x,
                      std::vector<float> const& _x0, float _a, float _c);
 
-    // Remet u0, v0 et dens0 à zéro en une seule synchronisation
+    // Remet u0, v0 et les sources de densité à zéro en une seule synchronisation
     void ClearSources(FluidGrid& _grid);
 
     // Obstacles puis bords extérieurs

@@ -11,8 +11,11 @@ FluidGrid::FluidGrid(int _cellsPerSide) : m_cellsPerSide(_cellsPerSide)
 
     std::size_t const count = CellCount();
 
-    for (std::vector<float>* field : { &u, &v, &dens, &u0, &v0, &dens0, &scratch, &p, &div })
+    for (std::vector<float>* field : { &u, &v, &dens, &dens2, &u0, &v0, &dens0, &dens20, &scratch, &p, &div })
         field->assign(count, 0.0f);
+
+    m_inflowDens.assign(static_cast<std::size_t>(Stride()), 0.0f);
+    m_inflowDens2.assign(static_cast<std::size_t>(Stride()), 0.0f);
 
     m_solid.assign(count, 0);
     m_fluidBoundaryRowStart.assign(static_cast<std::size_t>(_cellsPerSide) + 2, 0);
@@ -21,7 +24,7 @@ FluidGrid::FluidGrid(int _cellsPerSide) : m_cellsPerSide(_cellsPerSide)
 
 void FluidGrid::Clear()
 {
-    for (std::vector<float>* field : { &u, &v, &dens, &u0, &v0, &dens0, &scratch, &p, &div })
+    for (std::vector<float>* field : { &u, &v, &dens, &dens2, &u0, &v0, &dens0, &dens20, &scratch, &p, &div })
         std::fill(field->begin(), field->end(), 0.0f);
 }
 
@@ -47,6 +50,27 @@ void FluidGrid::AddVelocitySource(int _i, int _j, vec2 _velocity)
     v0[idx + stride] += _velocity.y;
 }
 
+void FluidGrid::SetWindTunnel(WindTunnel const& _tunnel)
+{
+    m_windTunnel = _tunnel;
+
+    // Un second colorant figé resterait visible une fois la boîte refermée
+    for (std::vector<float>* field : { &dens2, &dens20, &m_inflowDens, &m_inflowDens2 })
+        std::fill(field->begin(), field->end(), 0.0f);
+}
+
+void FluidGrid::SetInflowDensity(int _j0, int _j1, float _first, float _second)
+{
+    int const jMin = std::max(1, std::min(_j0, _j1));
+    int const jMax = std::min(m_cellsPerSide, std::max(_j0, _j1));
+
+    for (int j = jMin; j <= jMax; ++j)
+    {
+        m_inflowDens[static_cast<std::size_t>(j)] = _first;
+        m_inflowDens2[static_cast<std::size_t>(j)] = _second;
+    }
+}
+
 double FluidGrid::TotalDensity() const
 {
     double total = 0.0;
@@ -57,7 +81,7 @@ double FluidGrid::TotalDensity() const
             std::size_t const idx = Index(i, j);
 
             if (m_solid[idx] == 0)
-                total += dens[idx];
+                total += dens[idx] + dens2[idx];
         }
     }
 
@@ -312,7 +336,7 @@ void FluidGrid::UpdateObstacles()
             if (m_solid[idx] == 0)
                 continue;
 
-            for (std::vector<float>* field : { &u, &v, &dens, &u0, &v0, &dens0, &scratch, &p, &div })
+            for (std::vector<float>* field : { &u, &v, &dens, &dens2, &u0, &v0, &dens0, &dens20, &scratch, &p, &div })
                 (*field)[idx] = 0.0f;
 
             // Faces droite et haute (la gauche et la basse sont à idx) : fermées elles aussi

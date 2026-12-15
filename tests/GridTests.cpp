@@ -766,6 +766,129 @@ namespace
             CHECK(FieldsEqual(sequential, parallel));
         }
     }
+
+    // --- Boîte ouverte --------------------------------------------------------------
+
+    FluidGrid MakeTunnel(int _cellsPerSide, float _speed)
+    {
+        FluidGrid grid(_cellsPerSide);
+        grid.SetWindTunnel({ .enabled = true, .inflowSpeed = _speed });
+        for (int j = 1; j <= _cellsPerSide; ++j)
+        {
+            for (int i = 1; i <= _cellsPerSide + 1; ++i)
+                grid.u[grid.Index(i, j)] = _speed;
+        }
+        return grid;
+    }
+
+    void Solver_OpenBoxKeepsUniformFlow()
+    {
+        FluidGrid grid = MakeTunnel(32, 0.25f);
+        grid.SetInflowDensity(5, 10, 1.0f, 0.0f);
+        grid.SetInflowDensity(20, 25, 0.0f, 1.0f);
+
+        BandDispatcher dispatcher(nullptr, 1);
+        Solver solver(dispatcher);
+        for (int step = 0; step < 200; ++step)
+            solver.Step(grid, SolverParams{}, kDt);
+
+        for (int j = 1; j <= 32; ++j)
+        {
+            for (int i = 1; i <= 33; ++i)
+                CHECK(std::abs(grid.u[grid.Index(i, j)] - 0.25f) < 1e-5f);
+        }
+
+        // Chaque colorant traverse la boîte sur ses lignes, sans se mélanger
+        CHECK(std::abs(grid.dens[grid.Index(32, 7)] - 1.0f) < 1e-3f && grid.dens2[grid.Index(32, 7)] < 1e-3f);
+        CHECK(std::abs(grid.dens2[grid.Index(32, 22)] - 1.0f) < 1e-3f && grid.dens[grid.Index(32, 22)] < 1e-3f);
+    }
+
+    void Solver_OpenBoxProjectionConservesFlux()
+    {
+        for (LinearSolver linear : { LinearSolver::RedBlackGaussSeidel, LinearSolver::Jacobi })
+        {
+            FluidGrid grid = MakeTunnel(32, 0.25f);
+            grid.AddSolidCircle(vec2(10.0f, 16.0f), 4.0f);
+
+            BandDispatcher dispatcher(nullptr, 1);
+            Solver solver(dispatcher);
+            SolverParams params;
+            params.viscosity = 0.0001f;
+            params.linearSolver = linear;
+            params.iterations = 4000;
+            for (int step = 0; step < 3; ++step)
+                solver.Step(grid, params, kDt);
+
+            float in = 0.0f;
+            float out = 0.0f;
+            for (int j = 1; j <= 32; ++j)
+            {
+                in += grid.u[grid.Index(1, j)];
+                out += grid.u[grid.Index(33, j)];
+            }
+
+            float const divergence = Solver::MaxDivergence(grid);
+            std::printf("       flux in %.4f   out %.4f   max|div| %.2e\n", in, out, divergence);
+            CHECK(std::abs(out - in) < 1e-3f * in);
+            CHECK(divergence < 1e-3f);
+        }
+    }
+
+    void Solver_DiskShedsVortices()
+    {
+        constexpr int   kN        = 64;
+        constexpr float kSpeed    = 0.15f;
+        constexpr float kDiameter = 0.12f;
+
+        auto run = [&](BandDispatcher& _dispatcher, int& _crossings, float& _strouhal) {
+            FluidGrid grid = MakeTunnel(kN, kSpeed);
+            grid.SetInflowDensity(28, 32, 1.0f, 0.0f);
+            grid.SetInflowDensity(33, 37, 0.0f, 1.0f);
+            grid.AddSolidCircle(vec2(0.25f * kN + 0.5f, 0.5f * kN + 0.5f), 0.5f * kDiameter * kN);
+            for (int j = 28; j <= 37; ++j)
+                grid.v[grid.Index(24, j)] = 0.3f * kSpeed; // rompt la symétrie
+
+            Solver solver(_dispatcher);
+            SolverParams params;
+            params.sorWeight = 1.8f;
+
+            // Vitesse transverse sur l'axe, 2.5 diamètres derrière le disque, une fois le régime établi
+            std::size_t const probe = grid.Index(35, kN / 2);
+            float previous = 0.0f;
+            int first = 0;
+            int last = 0;
+            _crossings = 0;
+            for (int step = 0; step < 800; ++step)
+            {
+                solver.Step(grid, params, kDt);
+                float const v = grid.CellVelocity(probe).y;
+                if (step > 400 && previous < 0.0f && v >= 0.0f)
+                {
+                    if (_crossings == 0)
+                        first = step;
+                    last = step;
+                    ++_crossings;
+                }
+                previous = v;
+            }
+            _strouhal = _crossings > 1 ? static_cast<float>(_crossings - 1) * kDiameter / (static_cast<float>(last - first) * kDt * kSpeed) : 0.0f;
+            return grid;
+        };
+
+        int crossings = 0;
+        float strouhal = 0.0f;
+        BandDispatcher sequentialDispatcher(nullptr, 1);
+        FluidGrid const sequential = run(sequentialDispatcher, crossings, strouhal);
+
+        std::printf("       %d periods   St = %.3f\n", crossings - 1, strouhal);
+        CHECK(crossings >= 5);
+        CHECK(strouhal > 0.14f && strouhal < 0.25f); // environ 0.2 pour un cylindre
+
+        ThreadPool pool(4);
+        BandDispatcher parallelDispatcher(&pool, 13);
+        FluidGrid const parallel = run(parallelDispatcher, crossings, strouhal);
+        CHECK(FieldsEqual(sequential, parallel) && sequential.dens2 == parallel.dens2);
+    }
 }
 
 int main()
@@ -797,6 +920,9 @@ int main()
     Run("Solver SOR converges faster than Gauss-Seidel", Solver_SorConvergesFasterThanGaussSeidel);
     Run("Solver SOR weight outside ]0, 2[ throws", Solver_SorWeightOutsideRangeThrows);
     Run("Solver SOR with obstacles converges to same solution", Solver_SorWithObstaclesConvergesToSameSolution);
+    Run("Solver open box keeps uniform flow", Solver_OpenBoxKeepsUniformFlow);
+    Run("Solver open box projection conserves flux", Solver_OpenBoxProjectionConservesFlux);
+    Run("Solver disk sheds vortices", Solver_DiskShedsVortices);
 
     return test::Finish();
 }

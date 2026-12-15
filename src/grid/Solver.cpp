@@ -14,6 +14,8 @@
 //   u[Index(i, j)] = composante x sur la face gauche de la cellule (i, j), au point (i − ½, j)
 //   v[Index(i, j)] = composante y sur la face basse de la cellule (i, j), au point (i, j − ½)
 // Faces de paroi (u colonnes 1 et N + 1, v lignes 1 et N + 1) et faces touchant un solide : vitesse nulle.
+// Boîte ouverte (WindTunnel) : u colonne 1 = vitesse d'entrée, u colonne N + 1 = inconnue, avec p = 0 dans la colonne
+// fantôme de droite. Les lignes 1 et N + 1 de v restent fermées.
 // Divergence d'une cellule = (u[i+1] − u[i] + v[j+1] − v[j]) / h : avec le gradient par face, D∘G est exactement
 // le Laplacien à 5 points (Neumann aux faces fermées), la projection est donc exacte jusqu'aux parois.
 
@@ -159,16 +161,62 @@ namespace
         _x[_grid.Index(n + 1, n + 1)] = 0.5f * (_x[_grid.Index(n, n + 1)] + _x[_grid.Index(n + 1, n)]);
     }
 
+    // Colorant entrant par le bord gauche d'une boîte ouverte (la sortie reste en Neumann)
+    void ApplyInflowDensity(FluidGrid const& _grid, std::vector<float> const& _inflow, std::vector<float>& _x)
+    {
+        if (!_grid.IsOpen())
+            return;
+
+        for (int j = 1; j <= _grid.CellsPerSide(); ++j)
+            _x[_grid.Index(0, j)] = _inflow[static_cast<std::size_t>(j)];
+    }
+
+    // Pression : Neumann aux parois et à l'entrée (vitesse imposée), nulle derrière une sortie ouverte
+    void ApplyPressureOuterBoundary(FluidGrid const& _grid, std::vector<float>& _p)
+    {
+        ApplyScalarOuterBoundary(_grid, _p);
+
+        if (!_grid.IsOpen())
+            return;
+
+        int const n = _grid.CellsPerSide();
+        for (int j = 0; j <= n + 1; ++j)
+            _p[_grid.Index(n + 1, j)] = 0.0f;
+    }
+
+    // Dernière colonne de faces u inconnues : la face de sortie en fait partie en boîte ouverte
+    int LastUnknownFaceColumn(FluidGrid const& _grid)
+    {
+        return _grid.IsOpen() ? _grid.CellsPerSide() + 1 : _grid.CellsPerSide();
+    }
+
+    // La diffusion ne traite pas les faces de sortie : elles gardent leur valeur d'avant
+    void KeepOutflowFaces(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x, std::vector<float> const& _x0)
+    {
+        if (_b != Boundary::VelocityX || !_grid.IsOpen())
+            return;
+
+        int const n = _grid.CellsPerSide();
+        for (int j = 1; j <= n; ++j)
+            _x[_grid.Index(n + 1, j)] = _x0[_grid.Index(n + 1, j)];
+    }
+
     // u : faces des parois gauche / droite nulles, rangées fantômes haut / bas copiées (glissement libre)
     void ApplyVelocityXOuterBoundary(FluidGrid const& _grid, std::vector<float>& _u)
     {
         int const n = _grid.CellsPerSide();
+        bool const open = _grid.IsOpen();
 
         for (int j = 0; j <= n + 1; ++j)
         {
-            _u[_grid.Index(0, j)] = 0.0f;
-            _u[_grid.Index(1, j)] = 0.0f;
-            _u[_grid.Index(n + 1, j)] = 0.0f;
+            // Entrée à vitesse imposée, sauf face bouchée par un obstacle
+            float const inflow = open && !_grid.IsSolid(1, j) ? _grid.GetWindTunnel().inflowSpeed : 0.0f;
+            _u[_grid.Index(0, j)] = inflow;
+            _u[_grid.Index(1, j)] = inflow;
+
+            // Sortie ouverte : valeur calculée par l'advection et la projection
+            if (!open)
+                _u[_grid.Index(n + 1, j)] = 0.0f;
         }
 
         for (int i = 0; i <= n + 1; ++i)
@@ -192,7 +240,8 @@ namespace
 
         for (int j = 0; j <= n + 1; ++j)
         {
-            _v[_grid.Index(0, j)] = _v[_grid.Index(1, j)];
+            // Le fluide entrant n'a pas de vitesse transverse
+            _v[_grid.Index(0, j)] = _grid.IsOpen() ? 0.0f : _v[_grid.Index(1, j)];
             _v[_grid.Index(n + 1, j)] = _v[_grid.Index(n, j)];
         }
     }
@@ -266,7 +315,8 @@ namespace
         {
         case Boundary::VelocityX: return { 2, 1 };
         case Boundary::VelocityY: return { 1, 2 };
-        case Boundary::Scalar:    break;
+        case Boundary::Scalar:
+        case Boundary::Scalar2:   break;
         }
         return { 1, 1 };
     }
@@ -278,7 +328,8 @@ namespace
         {
         case Boundary::VelocityX: return _solid[_idx] != 0 || _solid[_idx - 1] != 0;
         case Boundary::VelocityY: return _solid[_idx] != 0 || _solid[_idx - _stride] != 0;
-        case Boundary::Scalar:    break;
+        case Boundary::Scalar:
+        case Boundary::Scalar2:   break;
         }
         return _solid[_idx] != 0;
     }
@@ -316,6 +367,10 @@ namespace
         // Hors de ]0, 2[ le SOR diverge (NaN compris : la comparaison échoue)
         if (!(omega > 0.0f && omega < 2.0f))
             throw std::invalid_argument("Solver: sorWeight must be in ]0, 2[");
+
+        // Départ à chaud : les fantômes peuvent dater d'avant l'ouverture de la boîte
+        if (_grid.IsOpen())
+            ApplyPressureOuterBoundary(_grid, _grid.p);
 
         for (int iteration = 0; iteration < _params.iterations; ++iteration)
         {
@@ -388,8 +443,8 @@ namespace
                 }
             }
 
-            // Fantômes = copie : Neumann sur les parois extérieures
-            ApplyScalarOuterBoundary(_grid, _grid.p);
+            // Fantômes = copie : Neumann sur les parois extérieures ; p = 0 derrière une sortie ouverte
+            ApplyPressureOuterBoundary(_grid, _grid.p);
         }
     }
 
@@ -400,6 +455,7 @@ namespace
         int const n = _grid.CellsPerSide();
         std::size_t const stride = static_cast<std::size_t>(_grid.Stride());
         float const gradientScale = static_cast<float>(n);
+        int const lastFace = LastUnknownFaceColumn(_grid);
 
         float* u = _grid.u.data();
         float* v = _grid.v.data();
@@ -408,8 +464,8 @@ namespace
         _dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
             for (int j = _rowBegin; j < _rowEnd; ++j)
             {
-                // Faces verticales intérieures : colonnes 2..N
-                for (std::size_t idx = _grid.Index(2, j), last = _grid.Index(n, j); idx <= last; ++idx)
+                // Faces verticales intérieures : colonnes 2..N, plus la sortie en boîte ouverte
+                for (std::size_t idx = _grid.Index(2, j), last = _grid.Index(lastFace, j); idx <= last; ++idx)
                     u[idx] -= gradientScale * (p[idx] - p[idx - 1]);
 
                 // Faces horizontales intérieures : lignes 2..N (la ligne j écrit la face basse de ses cellules)
@@ -432,7 +488,9 @@ void Solver::Step(FluidGrid& _grid, SolverParams const& _params, float _dt)
     _grid.UpdateObstacles();
 
     VelocityStep(_grid, _params, _dt);
-    DensityStep(_grid, _params, _dt);
+    DensityStep(_grid, _params, Boundary::Scalar, _grid.dens, _grid.dens0, _dt);
+    if (_grid.IsOpen())
+        DensityStep(_grid, _params, Boundary::Scalar2, _grid.dens2, _grid.dens20, _dt);
 
     // Reset pour prochain Step
     ClearSources(_grid);
@@ -508,22 +566,23 @@ void Solver::VelocityStep(FluidGrid& _grid, SolverParams const& _params, float _
     ProjectVelocity(_grid, _params);
 }
 
-void Solver::DensityStep(FluidGrid& _grid, SolverParams const& _params, float _dt)
+void Solver::DensityStep(FluidGrid& _grid, SolverParams const& _params, Boundary _b, std::vector<float>& _dens,
+                         std::vector<float>& _dens0, float _dt)
 {
-    AddSource(_grid, _grid.dens, _grid.dens0, _dt);
+    AddSource(_grid, _dens, _dens0, _dt);
 
     if (_params.diffusion > 0.0f)
     {
-        std::swap(_grid.dens0, _grid.dens);
-        Diffuse(_grid, _params, Boundary::Scalar, _grid.dens, _grid.dens0, _params.diffusion, _dt);
+        std::swap(_dens0, _dens);
+        Diffuse(_grid, _params, _b, _dens, _dens0, _params.diffusion, _dt);
     }
     else
     {
-        SetBoundary(_grid, Boundary::Scalar, _grid.dens);
+        SetBoundary(_grid, _b, _dens);
     }
 
-    std::swap(_grid.dens0, _grid.dens);
-    Advect(_grid, Boundary::Scalar, _grid.dens, _grid.dens0, _grid.u, _grid.v, _dt);
+    std::swap(_dens0, _dens);
+    Advect(_grid, _b, _dens, _dens0, _grid.u, _grid.v, _dt);
 }
 
 void Solver::AddVelocitySources(FluidGrid& _grid, float _dt)
@@ -585,6 +644,8 @@ void Solver::AdvectVelocity(FluidGrid& _grid, float _dt)
     float const nf = static_cast<float>(n);
     float const dt0 = _dt * nf;
     float const maxPos = nf + 0.5f;
+    bool const open = _grid.IsOpen();
+    int const lastFace = LastUnknownFaceColumn(_grid);
     bool const obstacles = HasObstacles(_grid);
     std::uint8_t const* solid = _grid.SolidMask().data();
     std::uint8_t const* solidDistance = _grid.SolidDistance().data();
@@ -608,8 +669,8 @@ void Solver::AdvectVelocity(FluidGrid& _grid, float _dt)
     m_dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
         for (int j = _rowBegin; j < _rowEnd; ++j)
         {
-            // Faces verticales intérieures, au point (i − ½, j)
-            for (int i = 2; i <= n; ++i)
+            // Faces verticales intérieures (et de sortie en boîte ouverte), au point (i − ½, j)
+            for (int i = 2; i <= lastFace; ++i)
             {
                 std::size_t const idx = _grid.Index(i, j);
                 float const velY = 0.25f * (v0[idx - 1] + v0[idx] + v0[idx - 1 + stride] + v0[idx + stride]);
@@ -636,7 +697,8 @@ void Solver::AdvectVelocity(FluidGrid& _grid, float _dt)
                     float y = 0.0f;
                     backTrace(static_cast<float>(i), static_cast<float>(j) - 0.5f, velX, v0[idx], reach, x, y);
 
-                    v[idx] = SampleFaces(v0, _grid, x, y + 0.5f, nf, nf + 1.0f);
+                    // Fluide venu d'avant l'entrée : pas de vitesse transverse
+                    v[idx] = open && x < 0.5f ? 0.0f : SampleFaces(v0, _grid, x, y + 0.5f, nf, nf + 1.0f);
                 }
             }
         }
@@ -717,6 +779,8 @@ void Solver::LinearSolve(FluidGrid& _grid, SolverParams const& _params, Boundary
         return (_rhs[_idx] + _a * neighbourSum) * invC;
     };
 
+    KeepOutflowFaces(_grid, _b, _x, _x0);
+
     for (int iteration = 0; iteration < _params.iterations; ++iteration)
     {
         float const* x0 = _x0.data();
@@ -769,13 +833,15 @@ void Solver::LinearSolve(FluidGrid& _grid, SolverParams const& _params, Boundary
             }
         }
 
+        // Jacobi vient d'échanger _x avec scratch
+        KeepOutflowFaces(_grid, _b, _x, _x0);
         SetBoundary(_grid, _b, _x);
     }
 }
 
 void Solver::ClearSources(FluidGrid& _grid)
 {
-    float* const fields[] = { _grid.u0.data(), _grid.v0.data(), _grid.dens0.data() };
+    float* const fields[] = { _grid.u0.data(), _grid.v0.data(), _grid.dens0.data(), _grid.dens20.data() };
     int const n = _grid.CellsPerSide();
     int const stride = _grid.Stride();
 
@@ -817,6 +883,7 @@ void Solver::SetObstacleBoundary(FluidGrid const& _grid, Boundary _b, std::vecto
         return;
 
     case Boundary::Scalar:
+    case Boundary::Scalar2:
         break;
     }
 
@@ -851,7 +918,14 @@ void Solver::SetOuterBoundary(FluidGrid const& _grid, Boundary _b, std::vector<f
     {
     case Boundary::VelocityX: ApplyVelocityXOuterBoundary(_grid, _x); return;
     case Boundary::VelocityY: ApplyVelocityYOuterBoundary(_grid, _x); return;
-    case Boundary::Scalar:    ApplyScalarOuterBoundary(_grid, _x); return;
+    case Boundary::Scalar:
+        ApplyScalarOuterBoundary(_grid, _x);
+        ApplyInflowDensity(_grid, _grid.InflowDens(), _x);
+        return;
+    case Boundary::Scalar2:
+        ApplyScalarOuterBoundary(_grid, _x);
+        ApplyInflowDensity(_grid, _grid.InflowDens2(), _x);
+        return;
     }
 }
 

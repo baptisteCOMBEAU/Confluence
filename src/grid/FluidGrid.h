@@ -21,6 +21,14 @@ struct ObstacleCell
     std::uint8_t fluidMask;
 };
 
+// Boîte ouverte : entrée à vitesse imposée à gauche, sortie libre à droite (pression nulle).
+// Les parois haute et basse restent fermées, en glissement libre
+struct WindTunnel
+{
+    bool  enabled     = false;
+    float inflowSpeed = 0.0f;
+};
+
 struct FluidGrid
 {
     explicit FluidGrid(int _cellsPerSide);
@@ -49,7 +57,18 @@ struct FluidGrid
     void AddDensitySource(int _i, int _j, float _amount);
     void AddVelocitySource(int _i, int _j, vec2 _velocity);
 
-    // Somme densité des cellules fluides
+    // Ouvre ou ferme les bords gauche et droit ; les entrées de colorant sont à redéfinir ensuite
+    void SetWindTunnel(WindTunnel const& _tunnel);
+    void SetInflowSpeed(float _speed) { m_windTunnel.inflowSpeed = _speed; }
+    WindTunnel const& GetWindTunnel() const { return m_windTunnel; }
+    bool IsOpen() const { return m_windTunnel.enabled; }
+
+    // Colorants entrant par le bord gauche sur les lignes [_j0, _j1]
+    void SetInflowDensity(int _j0, int _j1, float _first, float _second);
+    std::vector<float> const& InflowDens() const { return m_inflowDens; }
+    std::vector<float> const& InflowDens2() const { return m_inflowDens2; }
+
+    // Somme densité des cellules fluides, deux colorants confondus
     double TotalDensity() const;
 
     void SetSolid(int _i, int _j, bool _solid);
@@ -88,6 +107,8 @@ struct FluidGrid
     std::vector<float> u, v, dens;
     // Sources
     std::vector<float> u0, v0, dens0;
+    // Second colorant, transporté seulement en boîte ouverte
+    std::vector<float> dens2, dens20;
     // Destination 
     std::vector<float> scratch;
     // Pression et second membre de Poisson
@@ -99,6 +120,10 @@ private:
     bool IsFluid(int _i, int _j) const { return IsInterior(_i, _j) && m_solid[Index(_i, _j)] == 0; }
 
     int m_cellsPerSide;
+
+    WindTunnel         m_windTunnel;
+    std::vector<float> m_inflowDens;  // par ligne, fantômes compris
+    std::vector<float> m_inflowDens2;
 
     std::vector<std::uint8_t> m_solid;
     std::vector<ObstacleCell> m_obstacleCells; 

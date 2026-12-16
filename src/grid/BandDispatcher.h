@@ -4,31 +4,11 @@
 #include <atomic>
 #include <cstdint>
 #include <exception>
-#include <memory>
 #include <mutex>
-#include <type_traits>
-#include <utility>
+
+#include "grid/BandKernel.h"
 
 class ThreadPool;
-
-class BandKernel
-{
-public:
-    template <typename F, typename = std::enable_if_t<!std::is_same_v<std::decay_t<F>, BandKernel>>>
-    BandKernel(F&& _function) noexcept
-        : m_object(const_cast<void*>(static_cast<void const*>(std::addressof(_function))))
-        , m_call([](void* _object, int _rowBegin, int _rowEnd) {
-            (*static_cast<std::remove_reference_t<F>*>(_object))(_rowBegin, _rowEnd);
-        })
-    {
-    }
-
-    void operator()(int _rowBegin, int _rowEnd) const { m_call(m_object, _rowBegin, _rowEnd); }
-
-private:
-    void* m_object;
-    void (*m_call)(void*, int, int);
-};
 
 class BandDispatcher
 {
@@ -60,16 +40,17 @@ private:
     // Pour éviter de sleep immédiatement
     void WaitForBands() const;
 
+    // Pointeur vers le pool de threads, ou nullptr en mode séquentiel
     ThreadPool* m_pool;
-    int const   m_bandCount;
+    int const m_bandCount;
 
     // État du Run en cours
     Kernel const* m_kernel = nullptr;
-    int           m_rowCount = 0;
+    int m_rowCount = 0;
 
     std::atomic<int> m_remaining{ 0 };
 
-    std::mutex         m_errorMutex;
+    std::mutex m_errorMutex;
     std::exception_ptr m_error;
 
     // Run n'est appelé que depuis le thread principal 

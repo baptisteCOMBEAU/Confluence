@@ -21,8 +21,6 @@ struct ObstacleCell
     std::uint8_t fluidMask;
 };
 
-// Boîte ouverte : entrée à vitesse imposée à gauche, sortie libre à droite (pression nulle).
-// Les parois haute et basse restent fermées, en glissement libre
 struct WindTunnel
 {
     bool  enabled     = false;
@@ -57,7 +55,7 @@ struct FluidGrid
     void AddDensitySource(int _i, int _j, float _amount);
     void AddVelocitySource(int _i, int _j, vec2 _velocity);
 
-    // Ouvre ou ferme les bords gauche et droit ; les entrées de colorant sont à redéfinir ensuite
+    // Ouvre ou ferme les bords gauche et droit 
     void SetWindTunnel(WindTunnel const& _tunnel);
     void SetInflowSpeed(float _speed) { m_windTunnel.inflowSpeed = _speed; }
     WindTunnel const& GetWindTunnel() const { return m_windTunnel; }
@@ -102,7 +100,7 @@ struct FluidGrid
         return vec2(0.5f * (u[_idx] + u[_idx + 1]), 0.5f * (v[_idx] + v[_idx + stride]));
     }
 
-    // Grille décalée (MAC) : u[Index(i, j)] = face gauche de (i, j), v[Index(i, j)] = face basse.
+    // Grille décalée (MAC) : u[Index(i, j)] = face gauche de (i, j), v[Index(i, j)] = face basse
     // Les faces droite / haute de la dernière cellule tombent dans la colonne / ligne fantôme N + 1
     std::vector<float> u, v, dens;
     // Sources
@@ -121,14 +119,14 @@ private:
 
     int m_cellsPerSide;
 
-    WindTunnel         m_windTunnel;
+    WindTunnel m_windTunnel;
     std::vector<float> m_inflowDens;  // par ligne, fantômes compris
     std::vector<float> m_inflowDens2;
 
     std::vector<std::uint8_t> m_solid;
     std::vector<ObstacleCell> m_obstacleCells; 
-    std::vector<std::size_t>  m_fluidBoundaryCells;
-    std::vector<std::size_t>  m_fluidBoundaryRowStart;
+    std::vector<std::size_t> m_fluidBoundaryCells;
+    std::vector<std::size_t> m_fluidBoundaryRowStart;
     std::vector<std::uint8_t> m_solidDistance;
     int  m_thinObstacleCount = 0;
     bool m_obstaclesDirty = false;

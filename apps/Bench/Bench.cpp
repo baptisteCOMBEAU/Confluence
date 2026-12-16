@@ -3,7 +3,9 @@
 //   ConfluenceBench [all|scaling|barrier|convergence|determinism] [options]
 //
 //   --sizes 64,128,256,512   tailles de grille (scaling, barrier)
-//   --threads N              nombre maximal de threads (défaut : matériel)
+//   --threads N              nombre maximal de threads (défaut : matériel) : teste 1, 2, 4, ... puis N
+//   --thread-list 1,2,3,4    nombres de threads exacts à tester, remplace --threads
+//   --rate 0                 pas par seconde (scaling, barrier) ; 0 = sans pause, 60 = cadence de l'application
 //   --bands 1,4              bandes par thread testées (scaling, barrier)
 //   --solver both            jacobi | rbgs | both
 //   --iterations 20          itérations du solveur linéaire par pas
@@ -69,6 +71,8 @@ namespace
         std::vector<int>      bandsPerThread   = { 1, 4 };
         std::string           solver           = "both";
         int                   maxThreads       = HardwareThreads();
+        std::vector<int>      threadList;                // vide : puissances de deux jusqu'à maxThreads
+        int                   stepsPerSec      = 0;      // 0 : pas enchaînés sans pause
         int                   iterations       = 20;
         float                 viscosity        = 0.0f;
         float                 diffusion        = 0.0f;
@@ -114,6 +118,8 @@ namespace
             else if (name == "--bands")      _options.bandsPerThread = ParseIntList(value);
             else if (name == "--solver")     _options.solver = value;
             else if (name == "--threads")    _options.maxThreads = std::max(1, std::atoi(value.c_str()));
+            else if (name == "--thread-list") _options.threadList = ParseIntList(value);
+            else if (name == "--rate")       _options.stepsPerSec = std::max(0, std::atoi(value.c_str()));
             else if (name == "--iterations") _options.iterations = std::max(1, std::atoi(value.c_str()));
             else if (name == "--viscosity")  _options.viscosity = static_cast<float>(std::atof(value.c_str()));
             else if (name == "--diffusion")  _options.diffusion = static_cast<float>(std::atof(value.c_str()));
@@ -136,21 +142,29 @@ namespace
 
         bool const validSor = _options.sorWeight > 0.0f && _options.sorWeight < 2.0f;
 
-        if (!knownMode || !knownSolver || !validSor || _options.sizes.empty() || _options.bandsPerThread.empty())
+        bool const validThreads = std::all_of(_options.threadList.begin(), _options.threadList.end(), [](int _t) { return _t >= 1; });
+
+        if (!knownMode || !knownSolver || !validSor || !validThreads || _options.sizes.empty() || _options.bandsPerThread.empty())
         {
             std::fprintf(stderr, "Usage : ConfluenceBench [all|scaling|barrier|convergence|determinism] [options]\n");
             return false;
         }
+
+        if (!_options.threadList.empty())
+            _options.maxThreads = *std::max_element(_options.threadList.begin(), _options.threadList.end());
         return true;
     }
 
-    // 1, 2, 4, ... puis le maximum s'il n'est pas une puissance de deux
-    std::vector<int> ThreadCounts(int _max)
+    // Liste demandée, sinon 1, 2, 4, ... puis le maximum s'il n'est pas une puissance de deux
+    std::vector<int> ThreadCounts(Options const& _options)
     {
+        if (!_options.threadList.empty())
+            return _options.threadList;
+
         std::vector<int> counts;
-        for (int t = 1; t < _max; t *= 2)
+        for (int t = 1; t < _options.maxThreads; t *= 2)
             counts.push_back(t);
-        counts.push_back(_max);
+        counts.push_back(_options.maxThreads);
         return counts;
     }
 
@@ -289,6 +303,36 @@ namespace
         return params;
     }
 
+    // Espace les pas comme l'application : les threads du pool s'endorment entre deux pas
+    class Pacer
+    {
+    public:
+        explicit Pacer(int _stepsPerSec)
+            : m_period(_stepsPerSec > 0 ? Clock::duration(std::chrono::seconds(1)) / _stepsPerSec : Clock::duration::zero())
+            , m_next(Clock::now())
+        {
+        }
+
+        void Wait()
+        {
+            if (m_period == Clock::duration::zero())
+                return;
+
+            // Échéances absolues : un réveil tardif du système ne décale pas les suivantes
+            m_next += m_period;
+            std::this_thread::sleep_until(m_next);
+
+            // Plus d'une période de retard : on abandonne le temps perdu au lieu d'enchaîner les pas
+            Clock::time_point const now = Clock::now();
+            if (now - m_next > m_period)
+                m_next = now;
+        }
+
+    private:
+        Clock::duration   m_period;
+        Clock::time_point m_next;
+    };
+
     // Temps de Step après chauffe, sur le scénario avec obstacles
     Summary MeasureSteps(int _n, int _threads, int _bandsPerThread, SolverParams const& _params, Options const& _options)
     {
@@ -300,9 +344,11 @@ namespace
 
         std::vector<double> samples;
         samples.reserve(static_cast<std::size_t>(_options.steps));
+        Pacer pacer(_options.stepsPerSec);
 
         for (int s = 0; s < _options.steps; ++s)
         {
+            pacer.Wait(); // hors chronomètre
             InjectSources(grid, _options.warmup + s);
 
             auto const start = Clock::now();
@@ -343,9 +389,10 @@ namespace
 
     void BenchScaling(Options const& _options, StepCache& _cache)
     {
-        std::printf("\n=== Montee en charge (%d pas, %d iterations) ===\n", _options.steps, _options.iterations);
+        std::string const rate = _options.stepsPerSec > 0 ? std::to_string(_options.stepsPerSec) + " pas/s" : "sans pause";
+        std::printf("\n=== Montee en charge (%d pas, %d iterations, %s) ===\n", _options.steps, _options.iterations, rate.c_str());
         std::ofstream csv = OpenCsv(_options, "bench_scaling.csv",
-                                    "n,solver,threads,bands_per_thread,bands,p10_ms,median_ms,p90_ms,speedup,efficiency");
+                                    "n,solver,threads,bands_per_thread,bands,p10_ms,median_ms,p90_ms,speedup,efficiency,steps_per_sec");
 
         for (int n : _options.sizes)
         {
@@ -358,9 +405,9 @@ namespace
 
                 std::printf("\nN=%d  %s  sequentiel : %.3f ms\n", n, SolverName(solver), seq.median);
                 std::printf("  %7s %7s %10s %10s %8s %6s\n", "threads", "b/thr", "median ms", "p90 ms", "speedup", "eff.");
-                csv << n << ',' << SolverName(solver) << ",0,1,1," << seq.p10 << ',' << seq.median << ',' << seq.p90 << ",1,1\n";
+                csv << n << ',' << SolverName(solver) << ",0,1,1," << seq.p10 << ',' << seq.median << ',' << seq.p90 << ",1,1," << _options.stepsPerSec << '\n';
 
-                for (int threads : ThreadCounts(_options.maxThreads))
+                for (int threads : ThreadCounts(_options))
                 {
                     for (int bpt : _options.bandsPerThread)
                     {
@@ -372,7 +419,8 @@ namespace
 
                         std::printf("  %7d %7d %10.3f %10.3f %8.2f %5.0f%%\n", threads, bpt, s.median, s.p90, speedup, 100.0 * efficiency);
                         csv << n << ',' << SolverName(solver) << ',' << threads << ',' << bpt << ',' << threads * bpt << ','
-                            << s.p10 << ',' << s.median << ',' << s.p90 << ',' << speedup << ',' << efficiency << '\n';
+                            << s.p10 << ',' << s.median << ',' << s.p90 << ',' << speedup << ',' << efficiency << ','
+                            << _options.stepsPerSec << '\n';
                     }
                 }
             }
@@ -423,7 +471,7 @@ namespace
         runCost[{ 0, 1 }] = EmptyRunMicroseconds(0, 1);
 
         std::printf("\nRun vide (sequentiel) : %.2f us\n", runCost[{ 0, 1 }]);
-        for (int threads : ThreadCounts(_options.maxThreads))
+        for (int threads : ThreadCounts(_options))
         {
             for (int bpt : _options.bandsPerThread)
             {
@@ -442,7 +490,7 @@ namespace
 
             for (int n : _options.sizes)
             {
-                for (int threads : ThreadCounts(_options.maxThreads))
+                for (int threads : ThreadCounts(_options))
                 {
                     for (int bpt : _options.bandsPerThread)
                     {
@@ -682,7 +730,7 @@ namespace
                 RunSteps(context.GetSolver(), reference, params, 0, steps);
             }
 
-            for (int threads : ThreadCounts(_options.maxThreads))
+            for (int threads : ThreadCounts(_options))
             {
                 for (int bpt : bandsPerThread)
                 {

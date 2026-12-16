@@ -3,6 +3,7 @@
 
 #include <vector>
 
+#include "grid/BoundaryConditions.h"
 #include "grid/FluidGrid.h"
 
 class BandDispatcher;
@@ -19,21 +20,10 @@ struct SolverParams
     float diffusion = 0.0f;
     int iterations = 20;
     LinearSolver linearSolver = LinearSolver::RedBlackGaussSeidel;
-    // Sur-relaxation (SOR) de la pression : p = (1 - w) p + w p_GS, dans ]0, 2[
-    // Rouge-noir seulement (Jacobi sur-relaxé diverge) ; 1 = Gauss-Seidel, résultat identique au bit près
+    // Sur-relaxation (SOR) de la pression
     float sorWeight = 1.0f;
-    // Advection de MacCormack : corrige l'erreur du semi-lagrangien par un aller-retour. Moins de lissage,
-    // pour un pas environ deux fois plus long (en séquentiel, 20 itérations)
+    // Advection de MacCormack corrige l'erreur du semi-lagrangien par un aller-retour
     bool macCormack = false;
-};
-
-// Nature du champ, qui fixe ses conditions aux limites
-enum class Boundary
-{
-    Scalar,    // centres de cellules : fantômes et solides copient leurs voisines (Neumann)
-    Scalar2,   // comme Scalar, avec l'entrée du second colorant en boîte ouverte
-    VelocityX, // faces verticales (grille MAC) : faces de paroi et touchant un solide nulles
-    VelocityY, // faces horizontales (grille MAC) : faces de paroi et touchant un solide nulles
 };
 
 class Solver
@@ -75,24 +65,12 @@ private:
     // Projection de (grid.u, grid.v), pression dans grid.p
     void ProjectVelocity(FluidGrid& _grid, SolverParams const& _params);
 
-    // Poisson pour la pression
-    void SolvePressure(FluidGrid& _grid, SolverParams const& _params);
-
     // Diffusion implicite : (1 + 4a) x - a * somme des voisines = x0
     void LinearSolve(FluidGrid& _grid, SolverParams const& _params, Boundary _b, std::vector<float>& _x,
                      std::vector<float> const& _x0, float _a, float _c);
 
-    // Remet u0, v0 et les sources de densité à zéro en une seule synchronisation
+    // Remet u0, v0 et les sources de densité à zéro en une seule synchro
     void ClearSources(FluidGrid& _grid);
-
-    // Obstacles puis bords extérieurs
-    static void SetBoundary(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x);
-
-    // Bords extérieurs seulement (fantômes et coins)
-    static void SetOuterBoundary(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x);
-
-    // Scalaire : réécrit les cellules solides à partir de leurs voisines fluides ; vitesse : ferme leurs faces
-    static void SetObstacleBoundary(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x);
 
     BandDispatcher& m_dispatcher;
 };

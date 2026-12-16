@@ -1,7 +1,11 @@
 add_library(ConfluenceGrid STATIC
     FluidGrid.h                 FluidGrid.cpp
     BandDispatcher.h            BandDispatcher.cpp
+    BoundaryConditions.h        BoundaryConditions.cpp
     Solver.h                    Solver.cpp
+                                SolverAdvection.cpp
+                                SolverDiffusion.cpp
+                                SolverPressure.cpp
 )
 add_library(Confluence::Grid ALIAS ConfluenceGrid)
 

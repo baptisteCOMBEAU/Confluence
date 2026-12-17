@@ -57,6 +57,13 @@ public:
         m_notEmpty.notify_all();
     }
 
+    // Accepts pushes again after Close(). Only call once no consumer is waiting on the queue
+    void Reopen()
+    {
+        std::lock_guard lock(m_mutex);
+        m_closed = false;
+    }
+
     bool IsClosed() const
     {
         std::lock_guard lock(m_mutex);

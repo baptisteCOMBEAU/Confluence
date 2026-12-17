@@ -37,7 +37,7 @@ private:
     // Exécute la bande _band du Run en cours
     void RunBand(int _band) noexcept;
 
-    // Attend la fin des bandes confiées au pool, en cédant le processeur
+    // Attend la fin des bandes confiées au pool : attente active, puis en cédant le processeur
     void WaitForBands() const;
 
     ThreadPool* m_pool;

@@ -5,6 +5,12 @@
 
 #include "core/ThreadPool.hpp"
 
+// Processeur x86 (Intel / AMD), avec MSVC puis GCC / Clang
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+    #define CONFLUENCE_X86
+    #include <immintrin.h>
+#endif
+
 namespace
 {
     int ValidateBandCount(int _bandCount)
@@ -14,6 +20,17 @@ namespace
 
         return _bandCount;
     }
+
+    // Indique au cœur qu'on est dans une boucle d'attente
+    inline void CpuRelax()
+    {
+#ifdef CONFLUENCE_X86
+        _mm_pause();
+#endif
+    }
+
+    // Attente active avant de céder le processeur
+    constexpr int kSpinsBeforeYield = 4096;
 }
 
 BandDispatcher::BandDispatcher(ThreadPool* _pool, int _bandCount)
@@ -49,8 +66,13 @@ void BandDispatcher::RunBand(int _band) noexcept
 
 void BandDispatcher::WaitForBands() const
 {
-    while (m_remaining.load() != 0)
-        std::this_thread::yield();
+    for (int spin = 0; m_remaining.load() != 0; ++spin)
+    {
+        if (spin < kSpinsBeforeYield)
+            CpuRelax();
+        else
+            std::this_thread::yield();
+    }
 }
 
 void BandDispatcher::Run(int _rowCount, Kernel const& _kernel)

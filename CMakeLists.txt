@@ -24,6 +24,7 @@ include(Dependencies)
 add_subdirectory(src/core)
 add_subdirectory(src/render)
 add_subdirectory(src/particle-sim)
+add_subdirectory(src/grid)
 
 # ---------------------------------------------------------------------------
 # Tests (run with: ctest --test-dir out/build/<preset>)
@@ -42,3 +43,5 @@ add_subdirectory(apps/SpatialPartitionTest)
 add_subdirectory(apps/VisualizePressure)
 add_subdirectory(apps/2D-Playground)
 add_subdirectory(apps/ParticleBenchmarks)
+add_subdirectory(apps/GridFluid)
+add_subdirectory(apps/Bench)

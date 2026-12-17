@@ -82,10 +82,10 @@ private:
         return front;
     }
 
-    mutable std::mutex      m_mutex;
+    mutable std::mutex m_mutex;
     std::condition_variable m_notEmpty;
-    std::deque<T>           m_items;
-    bool                    m_closed = false;
+    std::deque<T> m_items;
+    bool m_closed = false;
 };
 
 #endif // !SAFE_QUEUE_H_INCLUDED

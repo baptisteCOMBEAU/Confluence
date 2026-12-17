@@ -10,13 +10,9 @@ Barrier::Barrier(std::size_t _expected) : m_expected(_expected) , m_remaining(_e
 
 void Barrier::Arrive()
 {
-    bool phaseCompleted = false;
-    {
-        std::lock_guard lock(m_mutex);
-        phaseCompleted = ArriveLocked();
-    }
+    std::lock_guard lock(m_mutex);
 
-    if (phaseCompleted)
+    if (ArriveLocked())
         m_phaseDone.notify_all();
 }
 
@@ -28,7 +24,6 @@ void Barrier::ArriveAndWait()
 
     if (ArriveLocked())
     {
-        lock.unlock();
         m_phaseDone.notify_all();
         return;
     }

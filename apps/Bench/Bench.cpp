@@ -39,7 +39,7 @@
 #include <tuple>
 #include <vector>
 
-#include "core/ThreadPool.h"
+#include "core/ThreadPool.hpp"
 #include "core/Types.h"
 #include "grid/BandDispatcher.h"
 #include "grid/FluidGrid.h"

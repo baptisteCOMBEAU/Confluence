@@ -3,7 +3,7 @@
 #include <stdexcept>
 #include <thread>
 
-#include "core/ThreadPool.h"
+#include "core/ThreadPool.hpp"
 
 namespace
 {

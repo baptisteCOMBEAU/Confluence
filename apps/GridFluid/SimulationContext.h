@@ -4,7 +4,7 @@
 #include <memory>
 
 #include "AppConfig.h"
-#include "core/ThreadPool.h"
+#include "core/ThreadPool.hpp"
 #include "grid/BandDispatcher.h"
 #include "grid/Solver.h"
 

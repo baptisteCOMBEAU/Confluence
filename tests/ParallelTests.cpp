@@ -62,43 +62,42 @@ namespace
             t.join();
         CHECK(woken == kConsumers);
     }
-    CHECK(std::accumulate(bands.begin(), bands.end(), 0) == kBands * kPhases);
 
-// Resizing must join the old workers (no std::terminate), keep pending work, and leave the pool usable.
-void ThreadPool_SetThreadLimitResizesAndStaysUsable()
-{
-    ThreadPool pool(2);
-    std::atomic<int> ran{0};
-    for (int i = 0; i < 100; ++i)
-        pool.Submit([&] { ++ran; });
+    // Resizing must join the old workers (no std::terminate), keep pending work, and leave the pool usable.
+    void ThreadPool_SetThreadLimitResizesAndStaysUsable()
+    {
+        ThreadPool pool(2);
+        std::atomic<int> ran{0};
+        for (int i = 0; i < 100; ++i)
+            pool.Submit([&] { ++ran; });
 
-    pool.SetThreadLimit(4);
-    CHECK(ran == 100); // pending tasks drained before the old workers were joined
-    CHECK(pool.ThreadCount() == 4);
+        pool.SetThreadLimit(4);
+        CHECK(ran == 100); // pending tasks drained before the old workers were joined
+        CHECK(pool.ThreadCount() == 4);
 
-    std::vector<int> values(1000, 0);
-    pool.ParallelFor(0, values.size(), [&](std::size_t i) { values[i] = 1; });
-    CHECK(std::accumulate(values.begin(), values.end(), 0) == 1000);
+        std::vector<int> values(1000, 0);
+        pool.ParallelFor(0, values.size(), [&](std::size_t i) { values[i] = 1; });
+        CHECK(std::accumulate(values.begin(), values.end(), 0) == 1000);
 
-    pool.SetThreadLimit(1);
-    CHECK(pool.ThreadCount() == 1);
-    CHECK(pool.Submit([] {}));
+        pool.SetThreadLimit(1);
+        CHECK(pool.ThreadCount() == 1);
+        CHECK(pool.Submit([] {}));
 
-    pool.Shutdown();
-    pool.SetThreadLimit(3); // reopens a shut-down pool
-    CHECK(pool.ThreadCount() == 3);
-    CHECK(pool.Submit([] {}));
-}
+        pool.Shutdown();
+        pool.SetThreadLimit(3); // reopens a shut-down pool
+        CHECK(pool.ThreadCount() == 3);
+        CHECK(pool.Submit([] {}));
+    }
 
-// After Shutdown there are no workers: ParallelFor must run inline, not divide by zero or hang.
-void ThreadPool_ParallelForAfterShutdownRunsInline()
-{
-    ThreadPool pool(2);
-    pool.Shutdown();
-    int sum = 0;
-    pool.ParallelFor(0, 10, [&](std::size_t i) { sum += static_cast<int>(i); });
-    CHECK(sum == 45);
-}
+    // After Shutdown there are no workers: ParallelFor must run inline, not divide by zero or hang.
+    void ThreadPool_ParallelForAfterShutdownRunsInline()
+    {
+        ThreadPool pool(2);
+        pool.Shutdown();
+        int sum = 0;
+        pool.ParallelFor(0, 10, [&](std::size_t i) { sum += static_cast<int>(i); });
+        CHECK(sum == 45);
+    }
 
     void SafeQueue_StressManyProducersManyConsumers()
     {
@@ -265,6 +264,8 @@ int main()
     Run("ThreadPool default uses at least one thread", ThreadPool_DefaultUsesAtLeastOneThread);
     Run("ThreadPool runs every task before shutdown returns", ThreadPool_RunsEveryTaskBeforeShutdownReturns);
     Run("ThreadPool rejects tasks after shutdown", ThreadPool_RejectsTasksAfterShutdown);
+    Run("ThreadPool SetThreadLimit resizes and stays usable", ThreadPool_SetThreadLimitResizesAndStaysUsable);
+    Run("ThreadPool ParallelFor after shutdown runs inline", ThreadPool_ParallelForAfterShutdownRunsInline);
     Run("Barrier rejects zero expected", Barrier_RejectsZeroExpected);
     Run("Barrier single participant never blocks", Barrier_SingleParticipantNeverBlocks);
     Run("Barrier Arrive() does not block", Barrier_ArriveDoesNotBlock);

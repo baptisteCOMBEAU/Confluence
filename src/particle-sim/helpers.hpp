@@ -54,20 +54,21 @@ namespace ParticleSim
         return value * value * _scale;
     }
     
-    // inline void Density(vec3 _samplePoint, float _radius, std::vector<vec3> const& _particles, float& _density)
-    // {
-    //     const float mass = 1;
-    //
-    //     for (vec3 const& p : _particles)
-    //     {
-    //         float dst = glm::distance(p, _samplePoint);
-    //         if (dst > _radius || dst == 0.0f)
-    //             continue;
-    //         
-    //         float influence = SmoothingKernel(_radius, dst);
-    //         _density += influence * mass;
-    //     }           
-    // }
+    inline void Density(vec3 _samplePoint, float _radius, std::vector<vec3> const& _particles, float& _density)
+    {
+        const float mass = 1;
+        const float scale = 6.0f / (glm::pi<float>() * _radius * _radius * _radius * _radius);
+
+        for (vec3 const& p : _particles)
+        {
+            float dst = glm::distance(p, _samplePoint);
+            if (dst > _radius || dst == 0.0f)
+                continue;
+
+            float influence = SmoothingKernel(_radius, dst, scale);
+            _density += influence * mass;
+        }
+    }
     
     inline float CalculatePressureForce(float _density, float _targetDensity, float _pressureMult)
     {

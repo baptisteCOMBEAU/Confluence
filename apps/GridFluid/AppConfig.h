@@ -20,7 +20,7 @@ struct GridPreset
 inline constexpr GridPreset kGridPresets[] = {
     { 128, 2, 1 },
     { 256, 3, 1 },
-    { 512, 8, 4 },
+    { 512, 4, 1 },
 };
 
 // Même ordre que kGridPresets
@@ -28,6 +28,9 @@ inline constexpr char const* kGridNames = "128\0" "256\0" "512\0";
 
 inline constexpr float kDefaultTunnelSpeed = 0.15f;
 inline constexpr float kDefaultSorWeight = 1.8f;
+
+// Limite du curseur Threads et de Confluence-Bench-Grid
+inline constexpr int kMaxThreads = 8;
 
 inline int HardwareThreads()
 {

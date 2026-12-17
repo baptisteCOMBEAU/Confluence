@@ -1,5 +1,7 @@
 #include "Panel.h"
 
+#include <algorithm>
+
 #include <imgui.h>
 #include <raylib.h>
 
@@ -36,7 +38,7 @@ namespace
         ImGui::SeparatorText("Parallelisme");
         ImGui::Checkbox("Parallele", &_config.parallel);
         ImGui::BeginDisabled(!_config.parallel);
-        ImGui::SliderInt("Threads", &_config.threads, 1, HardwareThreads());
+        ImGui::SliderInt("Threads", &_config.threads, 1, std::min(kMaxThreads, HardwareThreads()), "%d", ImGuiSliderFlags_AlwaysClamp);
         ImGui::SliderInt("Bandes / thread", &_config.bandsPerThread, 1, 16);
         ImGui::EndDisabled();
 

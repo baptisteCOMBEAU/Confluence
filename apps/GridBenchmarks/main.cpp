@@ -1,13 +1,14 @@
 // Confluence-Bench-Grid : benchmarks sans affichage du solveur sur grille, dans les conditions de l'application
 //
-//   Confluence-Bench-Grid [all|scaling|convergence|breakdown] [options]
+//   Confluence-Bench-Grid [all|scaling|convergence|breakdown|simd] [options]
 //
 //   scaling       gain apporté par les threads, et coût de leur synchronisation
 //   convergence   divergence restante et durée du pas selon le nombre d'itérations
 //   breakdown     part de la pression dans un pas
+//   simd          gain de la version SIMD des lignes de pression sur la version scalaire
 //
-//   --sizes 128,256,512      tailles de grille (scaling, breakdown)
-//   --threads 2,3,4,8,12     nombres de threads comparés au séquentiel (scaling)
+//   --sizes 128,256,512      tailles de grille (scaling, breakdown, simd)
+//   --threads 2,3,4,8        nombres de threads comparés au séquentiel, 8 au maximum (scaling)
 //   --rate 60                pas par seconde (scaling, breakdown) ; 0 = sans pause
 //   --out DIR                dossier des CSV (défaut : dossier courant)
 //
@@ -35,6 +36,7 @@
 #include "core/Types.h"
 #include "grid/BandDispatcher.h"
 #include "grid/FluidGrid.h"
+#include "grid/PressureRow.h"
 #include "grid/Solver.h"
 
 namespace
@@ -57,7 +59,7 @@ namespace
     {
         std::string           mode        = "all";
         std::vector<int>      sizes       = { 128, 256, 512 };
-        std::vector<int>      threads     = { 2, 3, 4, 8, 12 };
+        std::vector<int>      threads     = { 2, 3, 4, 8 };
         int                   stepsPerSec = 60;
         std::filesystem::path outDir      = ".";
     };
@@ -95,7 +97,8 @@ namespace
         if (arg < _argc && _argv[arg][0] != '-')
             options.mode = _argv[arg++];
 
-        if (options.mode != "all" && options.mode != "scaling" && options.mode != "convergence" && options.mode != "breakdown")
+        if (options.mode != "all" && options.mode != "scaling" && options.mode != "convergence" && options.mode != "breakdown"
+            && options.mode != "simd")
             throw std::invalid_argument("Mode inconnu : " + options.mode);
 
         for (; arg < _argc; arg += 2)
@@ -111,6 +114,9 @@ namespace
             else if (name == "--out")     options.outDir = value;
             else throw std::invalid_argument("Option inconnue : " + name);
         }
+
+        if (std::any_of(options.threads.begin(), options.threads.end(), [](int _threads) { return _threads > kMaxThreads; }))
+            throw std::invalid_argument("Au plus " + std::to_string(kMaxThreads) + " threads");
         return options;
     }
 
@@ -296,7 +302,8 @@ namespace
         return { Summarize(std::move(samples)), (context.Dispatcher().RunCount() - runsBefore) / kMeasuredSteps };
     }
 
-    // Coût moyen d'un Run à kernel vide : minimum d'une synchronisation, sans l'attente des bandes plus lentes
+    // Coût moyen d'un Run à kernel vide. Simple estimation de la synchronisation : sans calcul, les threads se disputent
+    // la file du pool en permanence, donc plus que pendant un vrai pas
     double EmptyRunMs(Parallelism _parallelism)
     {
         constexpr int kWarmupRuns = 200;
@@ -326,7 +333,7 @@ namespace
     void BenchScaling(Options const& _options)
     {
         std::printf("\n=== Montee en charge (%d pas/s, 0 = sans pause) ===\n", _options.stepsPerSec);
-        std::printf("sync : cout minimal des synchronisations d'un pas ; * : reglage de l'application\n");
+        std::printf("sync : cout estime avec des bandes vides, peut depasser le pas a 8 threads ; * : reglage de l'application\n");
         std::ofstream csv = OpenCsv(_options, "bench_scaling.csv",
                                     "n,threads,bands_per_thread,median_ms,p90_ms,speedup,sync_ms,runs_per_step,app_preset,rate");
 
@@ -491,6 +498,59 @@ namespace
             csv << n << ',' << stepMs << ',' << pressureMs << ',' << stepMs - pressureMs << ',' << share << '\n';
         }
     }
+
+    // --- 5. Gain de la SIMD ---
+
+    using PressureRowKernel = decltype(&RelaxPressureRow);
+
+    // Durée médiane d'une résolution rouge-noir séquentielle, sans obstacle ni conditions aux bords
+    double MeasurePressureRows(int _n, PressureRowKernel _kernel)
+    {
+        SolverParams const params = AppParams();
+        std::size_t const  stride = static_cast<std::size_t>(_n) + 2;
+
+        std::vector<float> p(stride * stride, 0.0f);
+        std::vector<float> rhs(stride * stride);
+        for (std::size_t k = 0; k < rhs.size(); ++k)
+            rhs[k] = 0.1f * std::sin(static_cast<float>(k));
+
+        std::vector<double> samples;
+        for (int solve = 0; solve < kWarmupSteps + kMeasuredSteps; ++solve)
+        {
+            auto const start = Clock::now();
+            for (int pass = 0; pass < 2 * params.iterations; ++pass)
+            {
+                for (int j = 1; j <= _n; ++j)
+                {
+                    // Une passe par couleur, comme le solveur
+                    int const         firstColumn = 1 + ((j + pass + 1) & 1);
+                    std::size_t const row         = static_cast<std::size_t>(j) * stride;
+                    _kernel(p.data() + row, rhs.data() + row, stride, firstColumn, _n, params.sorWeight);
+                }
+            }
+            if (solve >= kWarmupSteps)
+                samples.push_back(ElapsedMs(start));
+        }
+        return Summarize(std::move(samples)).median;
+    }
+
+    // Les deux versions donnent le même résultat au bit près (voir GridTests) : seule la durée change
+    void BenchSimd(Options const& _options)
+    {
+        std::printf("\n=== Gain SIMD : lignes de pression rouge-noir (sequentiel, sans pause) ===\n");
+        std::ofstream csv = OpenCsv(_options, "bench_simd.csv", "n,scalar_ms,simd_ms,speedup");
+        std::printf("\n  %5s %12s %10s %8s\n", "N", "scalaire ms", "simd ms", "speedup");
+
+        for (int n : _options.sizes)
+        {
+            double const scalarMs = MeasurePressureRows(n, RelaxPressureRowScalar);
+            double const simdMs   = MeasurePressureRows(n, RelaxPressureRow);
+            double const speedup  = scalarMs / simdMs;
+
+            std::printf("  %5d %12.3f %10.3f %8.2f\n", n, scalarMs, simdMs, speedup);
+            csv << n << ',' << scalarMs << ',' << simdMs << ',' << speedup << '\n';
+        }
+    }
 }
 
 int main(int _argc, char** _argv)
@@ -502,7 +562,7 @@ int main(int _argc, char** _argv)
     }
     catch (std::invalid_argument const& error)
     {
-        std::fprintf(stderr, "%s\nUsage : Confluence-Bench-Grid [all|scaling|convergence|breakdown] "
+        std::fprintf(stderr, "%s\nUsage : Confluence-Bench-Grid [all|scaling|convergence|breakdown|simd] "
                              "[--sizes 128,256] [--threads 2,4] [--rate 60] [--out DIR]\n", error.what());
         return 2;
     }
@@ -520,6 +580,8 @@ int main(int _argc, char** _argv)
             BenchConvergence(options);
         if (all || options.mode == "breakdown")
             BenchBreakdown(options);
+        if (all || options.mode == "simd")
+            BenchSimd(options);
     }
     catch (std::exception const& error)
     {

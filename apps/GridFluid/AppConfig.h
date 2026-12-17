@@ -15,17 +15,16 @@ struct GridPreset
 };
 
 // Mesuré en Release à 60 pas/s (rbgs, SOR 1.8, 20 itérations) sur un i7-12700KF (8 cœurs P + 4 E).
-// ConfluenceBench enchaîne les pas sans pause et favorise plus de threads : ici ils s'endorment entre deux pas,
+// Confluence-Bench-Grid mesure à la même cadence : les threads s'endorment entre deux pas,
 // et leur réveil coûte plus qu'il ne rapporte sur les petites grilles
 inline constexpr GridPreset kGridPresets[] = {
-    { 64,  1, 1 }, // séquentiel
     { 128, 2, 1 },
     { 256, 3, 1 },
     { 512, 8, 4 },
 };
 
 // Même ordre que kGridPresets
-inline constexpr char const* kGridNames = "64\0" "128\0" "256\0" "512\0";
+inline constexpr char const* kGridNames = "128\0" "256\0" "512\0";
 
 inline constexpr float kDefaultTunnelSpeed = 0.15f;
 inline constexpr float kDefaultSorWeight = 1.8f;
@@ -59,7 +58,7 @@ struct Config
     Scene        scene = Scene::Box;
     float        inflowSpeed = kDefaultTunnelSpeed; // VortexShedding seulement
     Tool         tool = Tool::Fluid;
-    int          gridIndex = 1;
+    int          gridIndex = 0;
     float        dt = 0.1f;    // temps simulé par pas
     float        stepsPerSec = 60.0f;   // cadence réelle de l'horloge
     SolverParams solver = { .sorWeight = kDefaultSorWeight };

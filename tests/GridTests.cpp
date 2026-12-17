@@ -309,17 +309,22 @@ namespace
             params.diffusion    = 0.0001f;
             params.linearSolver = linear;
 
-            FluidGrid      sequential(64);
+            FluidGrid      sequential(128);
             BandDispatcher sequentialDispatcher(nullptr, 1);
             RunScenario(sequential, sequentialDispatcher, params, 30);
 
-            FluidGrid      parallel(64);
-            ThreadPool     pool(4);
-            BandDispatcher parallelDispatcher(&pool, 13); // nombre de bandes qui ne divise pas N
-            RunScenario(parallel, parallelDispatcher, params, 30);
-
             CHECK(sequential.TotalDensity() > 0.0);
-            CHECK(FieldsEqual(sequential, parallel));
+
+            // Avec le thread appelant : 2, 3, 5 et 8 threads de calcul
+            for (std::size_t workers : { 1u, 2u, 4u, 7u })
+            {
+                FluidGrid      parallel(128);
+                ThreadPool     pool(workers);
+                BandDispatcher parallelDispatcher(&pool, 13); // nombre de bandes qui ne divise pas N
+                RunScenario(parallel, parallelDispatcher, params, 30);
+
+                CHECK(FieldsEqual(sequential, parallel));
+            }
         }
     }
 
@@ -552,16 +557,16 @@ namespace
         FluidGrid coarse(32);
         coarse.AddSolidRect(9, 9, 16, 16);
 
-        FluidGrid fine(64);
+        FluidGrid fine(128);
         fine.CopyObstaclesFrom(coarse);
-        CHECK(fine.IsSolid(17, 17) && fine.IsSolid(32, 32));
-        CHECK(!fine.IsSolid(16, 16) && !fine.IsSolid(33, 33));
-        CHECK(CountSolidCells(fine) == 16 * 16);
+        CHECK(fine.IsSolid(33, 33) && fine.IsSolid(64, 64));
+        CHECK(!fine.IsSolid(32, 32) && !fine.IsSolid(65, 65));
+        CHECK(CountSolidCells(fine) == 32 * 32);
 
         // Un mur de 2 cellules devient 1 cellule en divisant par 2 : retiré car il fuirait
-        FluidGrid source(64);
-        source.AddSolidRect(31, 10, 32, 50);
-        FluidGrid halved(32);
+        FluidGrid source(32);
+        source.AddSolidRect(15, 5, 16, 25);
+        FluidGrid halved(16);
         halved.CopyObstaclesFrom(source);
         halved.UpdateObstacles();
         CHECK(CountSolidCells(halved) == 0);
@@ -732,8 +737,8 @@ namespace
     void Solver_ParallelMatchesSequentialWithObstacles()
     {
         auto addObstacles = [](FluidGrid& _grid) {
-            _grid.AddSolidCircle(vec2(32.0f, 30.0f), 6.0f);
-            _grid.AddSolidRect(40, 8, 43, 24);
+            _grid.AddSolidCircle(vec2(64.0f, 60.0f), 12.0f);
+            _grid.AddSolidRect(80, 16, 87, 48);
         };
 
         struct Variant
@@ -751,12 +756,12 @@ namespace
             params.linearSolver = variant.linear;
             params.sorWeight    = variant.omega;
 
-            FluidGrid sequential(64);
+            FluidGrid sequential(128);
             addObstacles(sequential);
             BandDispatcher sequentialDispatcher(nullptr, 1);
             RunScenario(sequential, sequentialDispatcher, params, 30);
 
-            FluidGrid parallel(64);
+            FluidGrid parallel(128);
             addObstacles(parallel);
             ThreadPool     pool(4);
             BandDispatcher parallelDispatcher(&pool, 13);
@@ -838,13 +843,13 @@ namespace
     void Solver_MacCormackKeepsDetails()
     {
         auto peakAfterTransport = [](bool _macCormack) {
-            FluidGrid grid = MakeTunnel(64, 0.23f); // déplacement non entier : 1.47 cellule par pas
-            for (int j = 1; j <= 64; ++j)
+            FluidGrid grid = MakeTunnel(128, 0.115f); // déplacement non entier : 1.47 cellule par pas
+            for (int j = 1; j <= 128; ++j)
             {
-                for (int i = 1; i <= 64; ++i)
+                for (int i = 1; i <= 128; ++i)
                 {
                     float const dx = static_cast<float>(i) - 15.0f;
-                    float const dy = static_cast<float>(j) - 32.0f;
+                    float const dy = static_cast<float>(j) - 64.0f;
                     grid.dens[grid.Index(i, j)] = std::exp(-(dx * dx + dy * dy) / 12.0f);
                 }
             }
@@ -873,9 +878,9 @@ namespace
         for (bool open : { false, true })
         {
             auto run = [open](BandDispatcher& _dispatcher) {
-                FluidGrid grid = open ? MakeTunnel(64, 0.25f) : FluidGrid(64);
-                grid.SetInflowDensity(20, 40, 0.0f, 1.0f);
-                grid.AddSolidCircle(vec2(32.0f, 30.0f), 6.0f);
+                FluidGrid grid = open ? MakeTunnel(128, 0.25f) : FluidGrid(128);
+                grid.SetInflowDensity(40, 80, 0.0f, 1.0f);
+                grid.AddSolidCircle(vec2(64.0f, 60.0f), 12.0f);
                 SolverParams params;
                 params.viscosity = 0.0001f;
                 params.diffusion = 0.0001f;
@@ -896,24 +901,24 @@ namespace
 
     void Solver_DiskShedsVortices()
     {
-        constexpr int   kN        = 64;
+        constexpr int   kN        = 128;
         constexpr float kSpeed    = 0.15f;
         constexpr float kDiameter = 0.12f;
 
         auto run = [&](BandDispatcher& _dispatcher, int& _crossings, float& _strouhal) {
             FluidGrid grid = MakeTunnel(kN, kSpeed);
-            grid.SetInflowDensity(28, 32, 1.0f, 0.0f);
-            grid.SetInflowDensity(33, 37, 0.0f, 1.0f);
+            grid.SetInflowDensity(55, 64, 1.0f, 0.0f);
+            grid.SetInflowDensity(65, 74, 0.0f, 1.0f);
             grid.AddSolidCircle(vec2(0.25f * kN + 0.5f, 0.5f * kN + 0.5f), 0.5f * kDiameter * kN);
-            for (int j = 28; j <= 37; ++j)
-                grid.v[grid.Index(24, j)] = 0.3f * kSpeed; // rompt la symétrie
+            for (int j = 55; j <= 74; ++j)
+                grid.v[grid.Index(48, j)] = 0.3f * kSpeed; // rompt la symétrie
 
             Solver solver(_dispatcher);
             SolverParams params;
             params.sorWeight = 1.8f;
 
             // Vitesse transverse sur l'axe, 2.5 diamètres derrière le disque, une fois le régime établi
-            std::size_t const probe = grid.Index(35, kN / 2);
+            std::size_t const probe = grid.Index(70, kN / 2);
             float previous = 0.0f;
             int first = 0;
             int last = 0;

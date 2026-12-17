@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "grid/BandDispatcher.h"
+#include "grid/PressureRow.h"
 
 namespace
 {
@@ -27,13 +28,6 @@ namespace
             for (std::size_t k = rowStart[static_cast<std::size_t>(j)]; k < end; ++k)
                 _fix(cells[k], j);
         }
-    }
-
-    // Poisson sans obstacle -> moyenne des 4 voisines
-    float RelaxPressure(float const* _p, float const* _rhs, std::size_t _idx, std::size_t _stride)
-    {
-        float const sum = _p[_idx - 1] + _p[_idx + 1] + _p[_idx - _stride] + _p[_idx + _stride];
-        return (_rhs[_idx] + sum) * 0.25f;
     }
 
     // Poisson au contact d'un obstacle -> faces fermées ignorées (Neumann)
@@ -55,12 +49,6 @@ namespace
 
         // Cellule fluide enfermée entre quatre solides -> pression indéterminée, sans effet
         return count > 0 ? (_rhs[_idx] + sum) / static_cast<float>(count) : 0.0f;
-    }
-
-    // (1 − w) × ancienne + w × Gauss-Seidel ; w = 1 rend exactement _relaxed (0 × ancienne = 0)
-    float OverRelax(float _old, float _relaxed, float _omega)
-    {
-        return (1.0f - _omega) * _old + _omega * _relaxed;
     }
 
     // Cellule de la couleur traitée par la passe _color du rouge-noir
@@ -151,12 +139,8 @@ namespace
             {
                 // Première colonne de la couleur sur cette ligne
                 int const firstColumn = 1 + ((j + _color + 1) & 1);
-
-                for (int i = firstColumn; i <= n; i += 2)
-                {
-                    std::size_t const idx = _grid.Index(i, j);
-                    p[idx] = OverRelax(p[idx], RelaxPressure(p, rhs, idx, stride), _omega);
-                }
+                std::size_t const row = _grid.Index(0, j);
+                RelaxPressureRow(p + row, rhs + row, stride, firstColumn, n, _omega);
             }
 
             if (obstacles)

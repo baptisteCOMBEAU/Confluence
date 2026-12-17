@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <stdexcept>
 
 #include <vector>
@@ -9,6 +10,7 @@
 #include "core/ThreadPool.hpp"
 #include "grid/BandDispatcher.h"
 #include "grid/FluidGrid.h"
+#include "grid/PressureRow.h"
 #include "grid/Solver.h"
 #include "TestHarness.h"
 
@@ -152,6 +154,39 @@ namespace
         solver.Project(grid, params);
 
         return Solver::MaxDivergence(grid, kWallMargin);
+    }
+
+    void PressureRow_SimdMatchesScalarBitwise()
+    {
+        // Toutes les longueurs de fin de ligne possibles, et les deux couleurs
+        for (int n = 1; n <= 40; ++n)
+        {
+            std::size_t const stride = static_cast<std::size_t>(n) + 2;
+
+            std::vector<float> rhs(3 * stride);
+            std::vector<float> initial(3 * stride);
+            for (std::size_t k = 0; k < initial.size(); ++k)
+            {
+                initial[k] = std::sin(12.9898f * static_cast<float>(k + 1));
+                rhs[k] = 0.1f * std::cos(78.233f * static_cast<float>(k + 1));
+            }
+
+            for (int firstColumn : { 1, 2 })
+            {
+                for (float omega : { 1.0f, 1.8f })
+                {
+                    std::vector<float> scalar = initial;
+                    std::vector<float> simd = initial;
+
+                    // Ligne du milieu : les deux autres sont ses voisines
+                    RelaxPressureRowScalar(scalar.data() + stride, rhs.data() + stride, stride, firstColumn, n, omega);
+                    RelaxPressureRow(simd.data() + stride, rhs.data() + stride, stride, firstColumn, n, omega);
+
+                    CHECK(std::memcmp(scalar.data(), simd.data(), scalar.size() * sizeof(float)) == 0);
+                    CHECK(n < firstColumn || scalar != initial);
+                }
+            }
+        }
     }
 
     void Solver_ProjectionRemovesDivergence()
@@ -962,6 +997,7 @@ int main()
     Run("FluidGrid sources outside interior are ignored", FluidGrid_SourcesOutsideInteriorAreIgnored);
     Run("BandDispatcher covers every row exactly once", BandDispatcher_CoversEveryRowExactlyOnce);
     Run("BandDispatcher bands are balanced", BandDispatcher_BandsAreBalanced);
+    Run("PressureRow SIMD == scalar (bitwise)", PressureRow_SimdMatchesScalarBitwise);
     Run("Solver projection removes divergence", Solver_ProjectionRemovesDivergence);
     Run("Solver projection is exact up to walls", Solver_ProjectionIsExactUpToWalls);
     Run("Solver red-black converges faster than Jacobi", Solver_RedBlackConvergesFasterThanJacobi);

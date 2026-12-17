@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Benchmark du solveur sur grille</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f6f6,#101010);--card:light-dark(#fff,#191919);--ink:light-dark(#191919,#efefef);--mute:light-dark(#666,#9c9c9c);--grid:light-dark(#e4e4e4,#333);
+--n128:light-dark(#84b9f3,#1757ac);--n256:light-dark(#257de0,#338ced);--n512:light-dark(#0e3d7e,#b6d5f8);
+--b1:light-dark(#00b894,#00a888);--b4:light-dark(#f47230,#e76624)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Segoe UI",sans-serif}
+main{max-width:1240px;margin:auto;padding:28px 16px}
+h1{font-size:32px;line-height:1.1;margin:0 0 24px}
+.g{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}@media(max-width:860px){.g{grid-template-columns:minmax(0,1fr)}}
+section{background:var(--card);border-radius:10px;padding:20px}
+h2{font-size:20px;line-height:1.25;margin:2px 0 6px}.k{font-size:14px;color:var(--mute)}
+.k{display:flex;flex-wrap:wrap;gap:4px 16px;margin-bottom:6px}.k i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+svg{display:block;width:100%;height:300px;overflow:visible}svg text{font-size:13px;fill:var(--mute)}svg .v{fill:var(--ink);font-weight:600}
+.grid{stroke:var(--grid)}
+[tabindex]:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+
+#tip{position:fixed;z-index:2;pointer-events:none;background:var(--ink);color:var(--card);font-size:13px;line-height:1.4;padding:6px 10px;border-radius:6px;white-space:pre-line;max-width:260px}
+</style></head><body><main>
+<h1>Benchmark du solveur sur grille</h1>
+<div class="g">
+<section><h2>Temps du pas : 1 bande par thread</h2><div class="k" id="k1"></div><svg id="c1" role="img" aria-label="Temps du pas selon le nombre de threads, par taille de grille, 1 bande par thread"></svg></section>
+<section><h2>Temps du pas : 4 bandes par thread</h2><div class="k" id="k1b"></div><svg id="c1b" role="img" aria-label="Temps du pas selon le nombre de threads, par taille de grille, 4 bandes par thread"></svg></section>
+<section><h2>Coût estimé de la synchronisation</h2><div class="k" id="k2"></div><svg id="c2" role="img" aria-label="Coût estimé de la synchronisation selon les threads et les bandes"></svg></section>
+<section><h2>Convergence selon le nombre d'itérations (N=256)</h2><svg id="c3" role="img" aria-label="Divergence maximale selon le nombre d'itérations"></svg></section>
+</div></main><div id="tip" hidden></div>
+<script>{
+const D={"scaling":[{"n":128,"t":1,"b":1,"ms":0.8372,"sp":1,"lo":1,"hi":1,"sync":0.00065148},{"n":128,"t":2,"b":1,"ms":0.9167,"sp":0.913276,"lo":0.851137,"hi":1.18826,"sync":0.0310806},{"n":128,"t":2,"b":4,"ms":1.0612,"sp":0.78807,"lo":0.766143,"hi":0.795213,"sync":0.149769},{"n":128,"t":3,"b":1,"ms":1.1251,"sp":0.755283,"lo":0.743312,"hi":0.778139,"sync":0.0654951},{"n":128,"t":3,"b":4,"ms":1.12,"sp":0.7731,"lo":0.7475,"hi":0.790379,"sync":0.276972},{"n":128,"t":4,"b":1,"ms":1.3518,"sp":0.619322,"lo":0.603522,"hi":0.671746,"sync":0.117973},{"n":128,"t":4,"b":4,"ms":1.0855,"sp":0.770428,"lo":0.763852,"hi":0.791529,"sync":0.494667},{"n":128,"t":8,"b":1,"ms":1.8848,"sp":0.460792,"lo":0.439798,"hi":0.508142,"sync":0.337707},{"n":128,"t":8,"b":4,"ms":1.9761,"sp":0.423207,"lo":0.419565,"hi":0.447772,"sync":3.01307},{"n":256,"t":1,"b":1,"ms":2.8426,"sp":1,"lo":1,"hi":1,"sync":0.00065148},{"n":256,"t":2,"b":1,"ms":1.7394,"sp":1.62798,"lo":1.60908,"hi":1.70088,"sync":0.0310806},{"n":256,"t":2,"b":4,"ms":2.8219,"sp":1.00347,"lo":0.975029,"hi":1.00997,"sync":0.149769},{"n":256,"t":3,"b":1,"ms":1.5712,"sp":1.81205,"lo":1.80242,"hi":1.88881,"sync":0.0654951},{"n":256,"t":3,"b":4,"ms":2.0687,"sp":1.3741,"lo":1.36863,"hi":1.38001,"sync":0.276972},{"n":256,"t":4,"b":1,"ms":1.702,"sp":1.67015,"lo":1.62163,"hi":1.74409,"sync":0.117973},{"n":256,"t":4,"b":4,"ms":1.9291,"sp":1.47587,"lo":1.37709,"hi":1.58344,"sync":0.494667},{"n":256,"t":8,"b":1,"ms":1.6901,"sp":1.68191,"lo":1.60899,"hi":1.70021,"sync":0.337707},{"n":256,"t":8,"b":4,"ms":4.0495,"sp":0.699272,"lo":0.688248,"hi":0.748803,"sync":3.01307},{"n":512,"t":1,"b":1,"ms":11.6316,"sp":1,"lo":1,"hi":1,"sync":0.00065148},{"n":512,"t":2,"b":1,"ms":6.1705,"sp":1.8884,"lo":1.88503,"hi":1.89687,"sync":0.0310806},{"n":512,"t":2,"b":4,"ms":10.6182,"sp":1.09537,"lo":1.08683,"hi":1.11143,"sync":0.149769},{"n":512,"t":3,"b":1,"ms":4.608,"sp":2.56107,"lo":2.46992,"hi":2.61787,"sync":0.0654951},{"n":512,"t":3,"b":4,"ms":6.4749,"sp":1.82264,"lo":1.79395,"hi":1.86277,"sync":0.276972},{"n":512,"t":4,"b":1,"ms":3.8878,"sp":2.99652,"lo":2.98767,"hi":3.0355,"sync":0.117973},{"n":512,"t":4,"b":4,"ms":4.8227,"sp":2.43905,"lo":2.38921,"hi":2.44705,"sync":0.494667},{"n":512,"t":8,"b":1,"ms":4.339,"sp":2.71258,"lo":2.4873,"hi":2.71984,"sync":0.337707},{"n":512,"t":8,"b":4,"ms":4.5899,"sp":2.53038,"lo":2.44213,"hi":2.69919,"sync":3.01307}],"conv":[{"it":10,"ms":2.317,"max":11.3277,"rms":1.18459},{"it":20,"ms":2.9895,"max":2.8395,"rms":0.459377},{"it":40,"ms":3.9762,"max":1.39727,"rms":0.238395},{"it":80,"ms":5.7223,"max":0.54158,"rms":0.119604}]};
+const $=i=>document.getElementById(i),f=(x,d=2)=>x.toFixed(d).replace('.',',');
+const key=(id,a)=>$(id).innerHTML=a.map(([c,n])=>`<span><i style="background:var(--${c})"></i>${n}</span>`).join('');
+const hit=(t,s)=>`<g tabindex="0" data-t="${t}" aria-label="${t}">${s}</g>`;
+const bar=(x,y,w,h,c)=>{const r=Math.min(4,h);return`<path d="M${x} ${y+h}v${r-h}q0 ${-r} ${r} ${-r}h${w-2*r}q${r} 0 ${r} ${r}v${h-r}z" fill="var(--${c})"/>`};
+const txt=(x,y,s,a='middle',c='')=>`<text x="${x}" y="${y}" text-anchor="${a}" class="${c}">${s}</text>`;
+const H=300,T=40,L=38;
+const yaxis=(W,R,B,max,ticks,fmt,note)=>{const y=v=>H-B-(H-B-T)*v/max;return[y,ticks.map(v=>`<line class="grid" x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}"/>`+txt(L-8,y(v)+4,fmt(v),'end')).join('')+txt(0,14,note,'start')]};
+const sizes=[128,256,512],th=[1,2,3,4,8],row=(n,t,b)=>D.scaling.find(r=>r.n===n&&r.t===t&&r.b===b);
+const steps=(W,b)=>{const R=12,[y,g]=yaxis(W,R,46,12,[0,3,6,9,12],v=>v,'Temps du pas (ms)'),x=t=>L+14+(W-R-L-14)*(t-1)/7;let s=g;
+ for(const t of th)s+=txt(x(t),H-26,t);s+=txt((L+W-R)/2,H-5,'threads de calcul');
+ for(const n of sizes){const p=th.filter(t=>b===1||t>1).map(t=>row(n,t,b));s+=`<polyline fill="none" stroke="var(--n${n})" stroke-width="2" stroke-linejoin="round" points="${p.map(r=>x(r.t)+','+y(r.ms)).join(' ')}"/>`;
+  for(const r of p)s+=hit(`N=${n}, ${r.t} thread${r.t>1?'s':''}, ${b} bande${b>1?'s':''} par thread\nPas : ${f(r.ms)} ms`,`<circle cx="${x(r.t)}" cy="${y(r.ms)}" r="10" fill="transparent"/><circle cx="${x(r.t)}" cy="${y(r.ms)}" r="5" fill="var(--n${n})" stroke="var(--card)" stroke-width="2"/>`)}return s};
+const draw={c1:W=>steps(W,1),c1b:W=>steps(W,4),
+c2(W){const R=8,[y,g]=yaxis(W,R,46,3.5,[0,1,2,3],v=>v,'Synchronisation (ms par pas)'),ts=[2,3,4,8],st=(W-R-L)/4,w=24;let s=g;
+ ts.forEach((t,i)=>{const c=L+st*(i+.5);for(const[b,o]of[[1,-w-1],[4,1]]){const v=row(512,t,b).sync;s+=hit(`${t} threads, ${b} bande${b>1?'s':''} par thread\n${f(v)} ms par pas`,bar(c+o,y(v),w,y(0)-y(v),'b'+b)+txt(c+o+w/2+(b>1?4:-4),y(v)-6,f(v),'middle','v'))}s+=txt(c,H-26,t)});return s+txt((L+W-R)/2,H-5,'threads de calcul')},
+c3(W){const R=8,[y,g]=yaxis(W,R,46,15,[0,5,10,15],v=>v,'Divergence maximale après un pas'),st=(W-R-L)/4,w=24;let s=g;
+ D.conv.forEach((r,i)=>{const c=L+st*(i+.5);s+=hit(`${r.it} itérations\nDivergence max ${f(r.max)}, moyenne quadratique ${f(r.rms)}\nPas : ${f(r.ms)} ms`,bar(c-w/2,y(r.max),w,y(0)-y(r.max),'n256')+txt(c,y(r.max)-6,f(r.max,1),'middle','v'))+txt(c,H-26,r.it+' it.','middle','v')+txt(c,H-8,'pas : '+f(r.ms,1)+' ms')});return s}};
+key('k1',sizes.map(n=>['n'+n,'N='+n]));key('k1b',sizes.map(n=>['n'+n,'N='+n]));key('k2',[['b1','1 bande par thread'],['b4','4 bandes par thread']]);
+const ro=new ResizeObserver(es=>es.forEach(e=>{const W=e.target.clientWidth||e.contentRect.width;e.target.innerHTML=draw[e.target.id](W)}));Object.keys(draw).forEach(i=>ro.observe($(i)));
+const tip=$('tip'),show=(g,x,y)=>{tip.hidden=!g;if(!g)return;tip.textContent=g.dataset.t;tip.style.left=Math.max(4,Math.min(x+14,innerWidth-tip.offsetWidth-8))+'px';tip.style.top=Math.max(4,y-tip.offsetHeight-12)+'px'};
+addEventListener('pointermove',e=>show(e.target.closest?.('[data-t]'),e.clientX,e.clientY));
+addEventListener('focusin',e=>{const g=e.target.closest('[data-t]'),b=g?.getBoundingClientRect();show(g,b?.x,b?.y)});addEventListener('focusout',()=>show(null));
+}</script></body></html>

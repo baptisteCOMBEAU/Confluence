@@ -62,7 +62,7 @@ namespace
         return static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
     }
 
-    // --- Options --------------------------------------------------------------
+    // --- Options ---
 
     struct Options
     {
@@ -182,7 +182,7 @@ namespace
         return _solver == LinearSolver::Jacobi ? "jacobi" : "rbgs";
     }
 
-    // --- Statistiques -----------------------------------------------------------
+    // --- Statistiques ---
 
     struct Summary
     {
@@ -201,7 +201,7 @@ namespace
         return { at(0.1), at(0.5), at(0.9) };
     }
 
-    // --- Contexte : pool + dispatcher + solveur ---------------------------------
+    // --- Contexte : pool + dispatcher + solveur ---
 
     // threads == 0 : référence séquentielle (une bande). threads == 1 : séquentiel découpé en bandes
     class Context
@@ -229,7 +229,7 @@ namespace
         std::unique_ptr<Solver>         m_solver;
     };
 
-    // --- Scénario reproductible -------------------------------------------------
+    // --- Scénario reproductible ---
 
     // Un cylindre au centre et un mur épais : exercent SetObstacleBoundary sans cellules fines
     void AddScenarioObstacles(FluidGrid& _grid)
@@ -385,7 +385,7 @@ namespace
         return ms;
     }
 
-    // --- 1. Montée en charge ------------------------------------------------------
+    // --- 1. Montée en charge ---
 
     void BenchScaling(Options const& _options, StepCache& _cache)
     {
@@ -427,7 +427,7 @@ namespace
         }
     }
 
-    // --- 2. Coût des synchronisations ---------------------------------------------
+    // --- 2. Coût des synchronisations ---
 
     // Coût moyen d'un Run avec un kernel vide : soumission des tâches + barrière
     double EmptyRunMicroseconds(int _threads, int _bandsPerThread)
@@ -436,7 +436,6 @@ namespace
         constexpr int kRuns   = 5000;
 
         Context context(_threads, _bandsPerThread);
-        // Lambda nommée : BandKernel n'en garde qu'une référence
         auto const empty = [](int, int) {};
 
         for (int r = 0; r < kWarmup; ++r)
@@ -508,7 +507,7 @@ namespace
         }
     }
 
-    // --- 3. Convergence de la projection -------------------------------------------
+    // --- 3. Convergence de la projection ---
 
     // Champ lisse à divergence non nulle, posé sur les faces (grille MAC) ; les faces fermées sont remises à zéro par Project
     void InitDivergentField(FluidGrid& _grid)
@@ -676,7 +675,7 @@ namespace
         }
     }
 
-    // --- 4. Déterminisme --------------------------------------------------------------
+    // --- 4. Déterminisme ---
 
     struct FieldDiff
     {

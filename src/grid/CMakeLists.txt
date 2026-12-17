@@ -1,6 +1,5 @@
 add_library(ConfluenceGrid STATIC
     FluidGrid.h                 FluidGrid.cpp
-    BandKernel.h
     BandDispatcher.h            BandDispatcher.cpp
     BoundaryConditions.h        BoundaryConditions.cpp
     Solver.h                    Solver.cpp

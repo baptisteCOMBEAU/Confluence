@@ -28,6 +28,7 @@ void Solver::Step(FluidGrid& _grid, SolverParams const& _params, float _dt)
 
     VelocityStep(_grid, _params, _dt);
     DensityStep(_grid, _params, Boundary::Scalar, _grid.dens, _grid.dens0, _dt);
+
     if (_grid.IsOpen())
         DensityStep(_grid, _params, Boundary::Scalar2, _grid.dens2, _grid.dens20, _dt);
 
@@ -62,7 +63,7 @@ void Solver::VelocityStep(FluidGrid& _grid, SolverParams const& _params, float _
     }
     else
     {
-        // Sans viscosité la diffusion est l'identité : seuls les bords sont à remettre à jour après les sources
+        // Sans viscosité seuls les bords sont à remettre à jour
         SetBoundary(_grid, Boundary::VelocityX, _grid.u);
         SetBoundary(_grid, Boundary::VelocityY, _grid.v);
     }

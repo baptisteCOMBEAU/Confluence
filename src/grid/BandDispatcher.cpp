@@ -5,10 +5,6 @@
 
 #include "core/ThreadPool.h"
 
-#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
-    #include <immintrin.h>
-#endif
-
 namespace
 {
     int ValidateBandCount(int _bandCount)
@@ -18,17 +14,6 @@ namespace
 
         return _bandCount;
     }
-
-    // Indique au cœur qu'on est dans une boucle d'attente
-    inline void CpuRelax()
-    {
-#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
-        _mm_pause();
-#endif
-    }
-
-    // ~ quelques dizaines de µs d'attente active avant de céder le processeur
-    constexpr int kSpinsBeforeYield = 4096;
 }
 
 BandDispatcher::BandDispatcher(ThreadPool* _pool, int _bandCount)
@@ -64,16 +49,11 @@ void BandDispatcher::RunBand(int _band) noexcept
 
 void BandDispatcher::WaitForBands() const
 {
-    for (int spin = 0; m_remaining.load(std::memory_order_acquire) != 0; ++spin)
-    {
-        if (spin < kSpinsBeforeYield)
-            CpuRelax();
-        else
-            std::this_thread::yield();
-    }
+    while (m_remaining.load() != 0)
+        std::this_thread::yield();
 }
 
-void BandDispatcher::Run(int _rowCount, Kernel _kernel)
+void BandDispatcher::Run(int _rowCount, Kernel const& _kernel)
 {
     ++m_runCount;
 
@@ -89,16 +69,15 @@ void BandDispatcher::Run(int _rowCount, Kernel _kernel)
     }
     else
     {
-        // Parrallèle : les bandes 1..N-1 vont au pool, la bande 0 au thread appelant
-        m_remaining.store(m_bandCount - 1, std::memory_order_relaxed);
+        // Parrallèle : les bandes de 1 à N-1 sont répartis dans le pool, la bande 0 est traité par le thread appelant
+        m_remaining.store(m_bandCount - 1);
 
         for (int band = 1; band < m_bandCount; ++band)
         {
-            // Capture de 16 octets : tient dans le petit tampon de std::function, pas d'allocation
             auto task = [this, band]
             {
                 RunBand(band);
-                m_remaining.fetch_sub(1, std::memory_order_release);
+                m_remaining.fetch_sub(1);
             };
 
             // Pour éviter un deadlock !!!
@@ -108,7 +87,7 @@ void BandDispatcher::Run(int _rowCount, Kernel _kernel)
 
         RunBand(0);
 
-        // Même en cas d'exception : les tâches référencent _kernel, qui vit sur notre pile
+        // _kernel doit rester en vie pour les tâches
         WaitForBands();
     }
 

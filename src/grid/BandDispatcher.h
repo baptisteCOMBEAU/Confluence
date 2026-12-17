@@ -4,16 +4,16 @@
 #include <atomic>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <mutex>
-
-#include "grid/BandKernel.h"
 
 class ThreadPool;
 
 class BandDispatcher
 {
 public:
-    using Kernel = BandKernel;
+    // Traite les lignes [rowBegin, rowEnd[ d'une bande
+    using Kernel = std::function<void(int _rowBegin, int _rowEnd)>;
 
     // Si _pool = nullptr alors mode séquentiel
     BandDispatcher(ThreadPool* _pool, int _bandCount);
@@ -23,7 +23,7 @@ public:
     BandDispatcher& operator=(BandDispatcher const&) = delete;
 
     // Bloque jusqu'au traitement de toutes les bandes
-    void Run(int _rowCount, Kernel _kernel);
+    void Run(int _rowCount, Kernel const& _kernel);
 
     int BandCount() const { return m_bandCount; }
 
@@ -37,10 +37,9 @@ private:
     // Exécute la bande _band du Run en cours
     void RunBand(int _band) noexcept;
 
-    // Pour éviter de sleep immédiatement
+    // Attend la fin des bandes confiées au pool, en cédant le processeur
     void WaitForBands() const;
 
-    // Pointeur vers le pool de threads, ou nullptr en mode séquentiel
     ThreadPool* m_pool;
     int const m_bandCount;
 

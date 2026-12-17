@@ -8,18 +8,11 @@
 
 class BandDispatcher;
 
-enum class LinearSolver
-{
-    Jacobi, // src -> dst (swap)
-    RedBlackGaussSeidel, // deux demi-passes (rouge / noir)
-};
-
 struct SolverParams
 {
     float viscosity = 0.0f;
     float diffusion = 0.0f;
     int iterations = 20;
-    LinearSolver linearSolver = LinearSolver::RedBlackGaussSeidel;
     // Sur-relaxation (SOR) de la pression
     float sorWeight = 1.0f;
     // Advection de MacCormack corrige l'erreur du semi-lagrangien par un aller-retour
@@ -65,7 +58,7 @@ private:
     // Projection de (grid.u, grid.v), pression dans grid.p
     void ProjectVelocity(FluidGrid& _grid, SolverParams const& _params);
 
-    // Diffusion implicite : (1 + 4a) x - a * somme des voisines = x0
+    // Diffusion implicite : (1 + 4a) x - a * somme des voisines = x0, par Gauss-Seidel rouge-noir
     void LinearSolve(FluidGrid& _grid, SolverParams const& _params, Boundary _b, std::vector<float>& _x,
                      std::vector<float> const& _x0, float _a, float _c);
 

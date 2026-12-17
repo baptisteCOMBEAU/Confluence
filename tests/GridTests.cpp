@@ -135,7 +135,7 @@ namespace
     constexpr int kWallMargin = 2; // cellules contre les parois exclues
 
     // Divergence intérieure résiduelle après projection de FillDivergentVelocity
-    float InteriorDivergenceAfterProjection(int _cellsPerSide, LinearSolver _linear, int _iterations, float* _before = nullptr,
+    float InteriorDivergenceAfterProjection(int _cellsPerSide, int _iterations, float* _before = nullptr,
                                             float _sorWeight = 1.0f)
     {
         FluidGrid grid(_cellsPerSide);
@@ -147,7 +147,6 @@ namespace
         BandDispatcher dispatcher(nullptr, 1);
         Solver solver(dispatcher);
         SolverParams params;
-        params.linearSolver = _linear;
         params.iterations = _iterations;
         params.sorWeight = _sorWeight;
 
@@ -191,15 +190,12 @@ namespace
 
     void Solver_ProjectionRemovesDivergence()
     {
-        for (LinearSolver linear : { LinearSolver::RedBlackGaussSeidel, LinearSolver::Jacobi })
-        {
-            float before = 0.0f;
-            float const after = InteriorDivergenceAfterProjection(32, linear, 2000, &before);
+        float before = 0.0f;
+        float const after = InteriorDivergenceAfterProjection(32, 2000, &before);
 
-            std::printf("       %s: interior max|div| %.3f -> %.5f\n", linear == LinearSolver::Jacobi ? "Jacobi" : "RB-GS ", before, after);
+        std::printf("       interior max|div| %.3f -> %.5f\n", before, after);
 
-            CHECK(after < 0.05f * before);
-        }
+        CHECK(after < 0.05f * before);
     }
 
     // Grille MAC : D∘G est le Laplacien résolu, le résidu tend vers zéro jusque contre les parois
@@ -211,7 +207,7 @@ namespace
         BandDispatcher dispatcher(nullptr, 1);
         Solver solver(dispatcher);
 
-        solver.Project(grid, SolverParams{ 0.0f, 0.0f, 0, LinearSolver::RedBlackGaussSeidel });
+        solver.Project(grid, SolverParams{ .iterations = 0 });
         float const before = Solver::MaxDivergence(grid);
 
         SolverParams params;
@@ -221,16 +217,6 @@ namespace
 
         std::printf("       max|div| with walls %.3f -> %.2e\n", before, after);
         CHECK(after < 1e-4f * before);
-    }
-
-    void Solver_RedBlackConvergesFasterThanJacobi()
-    {
-        float const redBlack = InteriorDivergenceAfterProjection(32, LinearSolver::RedBlackGaussSeidel, 100);
-        float const jacobi   = InteriorDivergenceAfterProjection(32, LinearSolver::Jacobi, 100);
-
-        std::printf("       100 iterations: RB-GS %.4f   Jacobi %.4f\n", redBlack, jacobi);
-
-        CHECK(redBlack < jacobi);
     }
 
     void Solver_MassConservedWithoutVelocity()
@@ -337,29 +323,25 @@ namespace
 
     void Solver_ParallelMatchesSequentialBitwise()
     {
-        for (LinearSolver linear : { LinearSolver::RedBlackGaussSeidel, LinearSolver::Jacobi })
+        SolverParams params;
+        params.viscosity    = 0.0001f;
+        params.diffusion    = 0.0001f;
+
+        FluidGrid      sequential(128);
+        BandDispatcher sequentialDispatcher(nullptr, 1);
+        RunScenario(sequential, sequentialDispatcher, params, 30);
+
+        CHECK(sequential.TotalDensity() > 0.0);
+
+        // Avec le thread appelant : 2, 3, 5 et 8 threads de calcul
+        for (std::size_t workers : { 1u, 2u, 4u, 7u })
         {
-            SolverParams params;
-            params.viscosity    = 0.0001f;
-            params.diffusion    = 0.0001f;
-            params.linearSolver = linear;
+            FluidGrid      parallel(128);
+            ThreadPool     pool(workers);
+            BandDispatcher parallelDispatcher(&pool, 13); // nombre de bandes qui ne divise pas N
+            RunScenario(parallel, parallelDispatcher, params, 30);
 
-            FluidGrid      sequential(128);
-            BandDispatcher sequentialDispatcher(nullptr, 1);
-            RunScenario(sequential, sequentialDispatcher, params, 30);
-
-            CHECK(sequential.TotalDensity() > 0.0);
-
-            // Avec le thread appelant : 2, 3, 5 et 8 threads de calcul
-            for (std::size_t workers : { 1u, 2u, 4u, 7u })
-            {
-                FluidGrid      parallel(128);
-                ThreadPool     pool(workers);
-                BandDispatcher parallelDispatcher(&pool, 13); // nombre de bandes qui ne divise pas N
-                RunScenario(parallel, parallelDispatcher, params, 30);
-
-                CHECK(FieldsEqual(sequential, parallel));
-            }
+            CHECK(FieldsEqual(sequential, parallel));
         }
     }
 
@@ -619,44 +601,40 @@ namespace
         constexpr int kWallFirst = 15;
         constexpr int kWallLast = 18;
 
-        for (LinearSolver linear : { LinearSolver::RedBlackGaussSeidel, LinearSolver::Jacobi })
+        FluidGrid grid(kN);
+        grid.AddSolidRect(kWallFirst, 1, kWallLast, kN); // coupe le domaine en deux
+
+        BandDispatcher dispatcher(nullptr, 1);
+        Solver solver(dispatcher);
+        SolverParams params;
+        params.viscosity = 0.0001f;
+        params.diffusion = 0.0001f;
+
+        for (int step = 0; step < 60; ++step)
         {
-            FluidGrid grid(kN);
-            grid.AddSolidRect(kWallFirst, 1, kWallLast, kN); // coupe le domaine en deux
-
-            BandDispatcher dispatcher(nullptr, 1);
-            Solver solver(dispatcher);
-            SolverParams params;
-            params.viscosity = 0.0001f;
-            params.diffusion = 0.0001f;
-            params.linearSolver = linear;
-
-            for (int step = 0; step < 60; ++step)
+            for (int j = 10; j <= 22; ++j)
             {
-                for (int j = 10; j <= 22; ++j)
-                {
-                    grid.AddDensitySource(8, j, 100.0f);
-                    grid.AddVelocitySource(8, j, vec2(20.0f, 0.0f)); // pousse vers le mur
-                }
-                solver.Step(grid, params, kDt);
+                grid.AddDensitySource(8, j, 100.0f);
+                grid.AddVelocitySource(8, j, vec2(20.0f, 0.0f)); // pousse vers le mur
             }
+            solver.Step(grid, params, kDt);
+        }
 
-            double const left = DensityFromColumn(grid, 1) - DensityFromColumn(grid, kWallFirst);
-            double const right = DensityFromColumn(grid, kWallLast + 1);
-            std::printf("       %s: density left %.1f   right %.3g\n", linear == LinearSolver::Jacobi ? "Jacobi" : "RB-GS ", left, right);
+        double const left = DensityFromColumn(grid, 1) - DensityFromColumn(grid, kWallFirst);
+        double const right = DensityFromColumn(grid, kWallLast + 1);
+        std::printf("       density left %.1f   right %.3g\n", left, right);
 
-            CHECK(left > 0.0);
-            CHECK(right <= 1e-6 * left);
+        CHECK(left > 0.0);
+        CHECK(right <= 1e-6 * left);
 
-            // Toutes les faces du mur sont fermées : celles qui le bordent (gauche de la 1re colonne,
-            // droite de la dernière) et celles à l'intérieur
-            for (int j = 1; j <= kN; ++j)
-            {
-                for (int i = kWallFirst; i <= kWallLast + 1; ++i)
-                    CHECK(grid.u[grid.Index(i, j)] == 0.0f);
-                for (int i = kWallFirst; i <= kWallLast; ++i)
-                    CHECK(grid.v[grid.Index(i, j)] == 0.0f);
-            }
+        // Toutes les faces du mur sont fermées : celles qui le bordent (gauche de la 1re colonne,
+        // droite de la dernière) et celles à l'intérieur
+        for (int j = 1; j <= kN; ++j)
+        {
+            for (int i = kWallFirst; i <= kWallLast + 1; ++i)
+                CHECK(grid.u[grid.Index(i, j)] == 0.0f);
+            for (int i = kWallFirst; i <= kWallLast; ++i)
+                CHECK(grid.v[grid.Index(i, j)] == 0.0f);
         }
     }
 
@@ -664,49 +642,45 @@ namespace
     {
         constexpr int kFarFromSolid = 4; // comme le bench : la couche de 2-3 cellules est mesurée à part
 
-        for (LinearSolver linear : { LinearSolver::RedBlackGaussSeidel, LinearSolver::Jacobi })
-        {
-            FluidGrid grid(32);
-            grid.AddSolidRect(13, 12, 19, 20);
-            grid.UpdateObstacles();
-            FillDivergentVelocity(grid);
+        FluidGrid grid(32);
+        grid.AddSolidRect(13, 12, 19, 20);
+        grid.UpdateObstacles();
+        FillDivergentVelocity(grid);
 
-            BandDispatcher dispatcher(nullptr, 1);
-            Solver solver(dispatcher);
-            SolverParams params;
-            params.linearSolver = linear;
-            params.iterations = 2000;
+        BandDispatcher dispatcher(nullptr, 1);
+        Solver solver(dispatcher);
+        SolverParams params;
+        params.iterations = 2000;
 
-            // 0 itération : applique seulement les conditions aux limites, pour mesurer l'état initial
-            solver.Project(grid, SolverParams{ 0.0f, 0.0f, 0, linear });
-            float const farBefore = MaxDivergenceAtSolidDistance(grid, kFarFromSolid, 255);
-            float const ringBefore = MaxDivergenceAtSolidDistance(grid, 2, kFarFromSolid - 1);
-            float const alongBefore = MaxDivergenceAtSolidDistance(grid, 1, 1);
+        // 0 itération : applique seulement les conditions aux limites, pour mesurer l'état initial
+        solver.Project(grid, SolverParams{ .iterations = 0 });
+        float const farBefore = MaxDivergenceAtSolidDistance(grid, kFarFromSolid, 255);
+        float const ringBefore = MaxDivergenceAtSolidDistance(grid, 2, kFarFromSolid - 1);
+        float const alongBefore = MaxDivergenceAtSolidDistance(grid, 1, 1);
 
-            solver.Project(grid, params);
-            float const farAfter = MaxDivergenceAtSolidDistance(grid, kFarFromSolid, 255);
-            float const ringAfter = MaxDivergenceAtSolidDistance(grid, 2, kFarFromSolid - 1);
-            float const alongAfter = MaxDivergenceAtSolidDistance(grid, 1, 1);
+        solver.Project(grid, params);
+        float const farAfter = MaxDivergenceAtSolidDistance(grid, kFarFromSolid, 255);
+        float const ringAfter = MaxDivergenceAtSolidDistance(grid, 2, kFarFromSolid - 1);
+        float const alongAfter = MaxDivergenceAtSolidDistance(grid, 1, 1);
 
-            std::printf("       %s: far %.3f -> %.2e   ring d=2..%d %.3f -> %.2e   along solid %.3f -> %.2e\n",
-                        linear == LinearSolver::Jacobi ? "Jacobi" : "RB-GS ", farBefore, farAfter, kFarFromSolid - 1,
-                        ringBefore, ringAfter, alongBefore, alongAfter);
+        std::printf("       far %.3f -> %.2e   ring d=2..%d %.3f -> %.2e   along solid %.3f -> %.2e\n",
+                    farBefore, farAfter, kFarFromSolid - 1,
+                    ringBefore, ringAfter, alongBefore, alongAfter);
 
-            // Grille MAC : projection exacte partout, contre l'obstacle et les parois compris
-            CHECK(farAfter < 1e-3f * farBefore);
-            CHECK(ringAfter < 1e-3f * ringBefore);
-            CHECK(alongAfter < 1e-3f * alongBefore);
-        }
+        // Grille MAC : projection exacte partout, contre l'obstacle et les parois compris
+        CHECK(farAfter < 1e-3f * farBefore);
+        CHECK(ringAfter < 1e-3f * ringBefore);
+        CHECK(alongAfter < 1e-3f * alongBefore);
     }
 
     void Solver_SorConvergesFasterThanGaussSeidel()
     {
         constexpr int kIterations = 100;
-        float const gaussSeidel = InteriorDivergenceAfterProjection(32, LinearSolver::RedBlackGaussSeidel, kIterations);
+        float const gaussSeidel = InteriorDivergenceAfterProjection(32, kIterations);
 
         for (float omega : { 1.5f, 1.7f, 1.85f })
         {
-            float const sor = InteriorDivergenceAfterProjection(32, LinearSolver::RedBlackGaussSeidel, kIterations, nullptr, omega);
+            float const sor = InteriorDivergenceAfterProjection(32, kIterations, nullptr, omega);
             std::printf("       %d iterations: GS %.4f   SOR w=%.2f %.4f\n", kIterations, gaussSeidel, omega, sor);
             CHECK(sor < 0.5f * gaussSeidel);
         }
@@ -776,20 +750,12 @@ namespace
             _grid.AddSolidRect(80, 16, 87, 48);
         };
 
-        struct Variant
-        {
-            LinearSolver linear;
-            float        omega;
-        };
-
-        for (Variant variant : { Variant{ LinearSolver::RedBlackGaussSeidel, 1.0f }, Variant{ LinearSolver::RedBlackGaussSeidel, 1.8f },
-                                 Variant{ LinearSolver::Jacobi, 1.0f } })
+        for (float omega : { 1.0f, 1.8f })
         {
             SolverParams params;
             params.viscosity    = 0.0001f;
             params.diffusion    = 0.0001f;
-            params.linearSolver = variant.linear;
-            params.sorWeight    = variant.omega;
+            params.sorWeight    = omega;
 
             FluidGrid sequential(128);
             addObstacles(sequential);
@@ -845,33 +811,29 @@ namespace
 
     void Solver_OpenBoxProjectionConservesFlux()
     {
-        for (LinearSolver linear : { LinearSolver::RedBlackGaussSeidel, LinearSolver::Jacobi })
+        FluidGrid grid = MakeTunnel(32, 0.25f);
+        grid.AddSolidCircle(vec2(10.0f, 16.0f), 4.0f);
+
+        BandDispatcher dispatcher(nullptr, 1);
+        Solver solver(dispatcher);
+        SolverParams params;
+        params.viscosity = 0.0001f;
+        params.iterations = 4000;
+        for (int step = 0; step < 3; ++step)
+            solver.Step(grid, params, kDt);
+
+        float in = 0.0f;
+        float out = 0.0f;
+        for (int j = 1; j <= 32; ++j)
         {
-            FluidGrid grid = MakeTunnel(32, 0.25f);
-            grid.AddSolidCircle(vec2(10.0f, 16.0f), 4.0f);
-
-            BandDispatcher dispatcher(nullptr, 1);
-            Solver solver(dispatcher);
-            SolverParams params;
-            params.viscosity = 0.0001f;
-            params.linearSolver = linear;
-            params.iterations = 4000;
-            for (int step = 0; step < 3; ++step)
-                solver.Step(grid, params, kDt);
-
-            float in = 0.0f;
-            float out = 0.0f;
-            for (int j = 1; j <= 32; ++j)
-            {
-                in += grid.u[grid.Index(1, j)];
-                out += grid.u[grid.Index(33, j)];
-            }
-
-            float const divergence = Solver::MaxDivergence(grid);
-            std::printf("       flux in %.4f   out %.4f   max|div| %.2e\n", in, out, divergence);
-            CHECK(std::abs(out - in) < 1e-3f * in);
-            CHECK(divergence < 1e-3f);
+            in += grid.u[grid.Index(1, j)];
+            out += grid.u[grid.Index(33, j)];
         }
+
+        float const divergence = Solver::MaxDivergence(grid);
+        std::printf("       flux in %.4f   out %.4f   max|div| %.2e\n", in, out, divergence);
+        CHECK(std::abs(out - in) < 1e-3f * in);
+        CHECK(divergence < 1e-3f);
     }
 
     // Une tache transportée à travers la boîte garde mieux son maximum avec MacCormack, sans dépasser les bornes de départ
@@ -1000,7 +962,6 @@ int main()
     Run("PressureRow SIMD == scalar (bitwise)", PressureRow_SimdMatchesScalarBitwise);
     Run("Solver projection removes divergence", Solver_ProjectionRemovesDivergence);
     Run("Solver projection is exact up to walls", Solver_ProjectionIsExactUpToWalls);
-    Run("Solver red-black converges faster than Jacobi", Solver_RedBlackConvergesFasterThanJacobi);
     Run("Solver conserves mass without velocity", Solver_MassConservedWithoutVelocity);
     Run("Solver advection with zero velocity is identity", Solver_AdvectionWithZeroVelocityIsIdentity);
     Run("Solver step consumes sources", Solver_StepConsumesSources);

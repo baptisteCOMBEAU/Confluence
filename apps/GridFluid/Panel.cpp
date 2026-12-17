@@ -24,15 +24,7 @@ namespace
         ImGui::SeparatorText("Solveur");
         ImGui::SliderFloat("Diffusion", &_config.solver.diffusion, 0.0f, 0.001f, "%.5f");
         ImGui::SliderInt("Iterations", &_config.solver.iterations, 1, 100);
-
-        int linear = static_cast<int>(_config.solver.linearSolver);
-        if (ImGui::Combo("Solveur", &linear, "Jacobi\0Red-Black Gauss-Seidel\0"))
-            _config.solver.linearSolver = static_cast<LinearSolver>(linear);
-
-        // Jacobi sur-relaxé diverge : le poids ne s'applique qu'au rouge-noir
-        if (_config.solver.linearSolver == LinearSolver::RedBlackGaussSeidel)
-            ImGui::SliderFloat("SOR (w)", &_config.solver.sorWeight, kMinSorWeight, kMaxSorWeight, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-
+        ImGui::SliderFloat("SOR (w)", &_config.solver.sorWeight, kMinSorWeight, kMaxSorWeight, "%.2f", ImGuiSliderFlags_AlwaysClamp);
         ImGui::Checkbox("Advection MacCormack", &_config.solver.macCormack);
 
         ImGui::SeparatorText("Parallelisme");

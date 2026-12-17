@@ -408,51 +408,41 @@ namespace
     {
         constexpr int kSize = 256;
 
-        struct Method { char const* name; LinearSolver solver; };
-        Method const methods[] = {
-            { "jacobi", LinearSolver::Jacobi },
-            { "rbgs-sor", LinearSolver::RedBlackGaussSeidel },
-        };
-
         std::printf("\n=== Convergence : divergence restante apres un pas (N=%d, sequentiel, sans pause) ===\n", kSize);
-        std::ofstream csv = OpenCsv(_options, "bench_convergence.csv", "n,solver,iterations,step_ms,max_div,rms_div");
-        std::printf("\n  %-9s %5s %10s %10s %10s\n", "solveur", "iter", "pas ms", "max |div|", "rms div");
+        std::ofstream csv = OpenCsv(_options, "bench_convergence.csv", "n,iterations,step_ms,max_div,rms_div");
+        std::printf("\n  %5s %10s %10s %10s\n", "iter", "pas ms", "max |div|", "rms div");
 
-        for (Method const& method : methods)
+        for (int iterations : { 10, 20, 40, 80 })
         {
-            for (int iterations : { 10, 20, 40, 80 })
-            {
-                SolverParams params = AppParams();
-                params.linearSolver = method.solver;
-                params.iterations   = iterations;
+            SolverParams params = AppParams();
+            params.iterations = iterations;
 
-                Context context(Parallelism{});
-                std::vector<double> times;
-                std::vector<double> maxDivs;
-                std::vector<double> rmsDivs;
+            Context context(Parallelism{});
+            std::vector<double> times;
+            std::vector<double> maxDivs;
+            std::vector<double> rmsDivs;
 
-                RunScenario(kSize, 0,
-                    [&](FluidGrid& _grid)
-                    {
-                        auto const start = Clock::now();
-                        context.GetSolver().Step(_grid, params, kDt);
-                        times.push_back(ElapsedMs(start));
-                        maxDivs.push_back(Solver::MaxDivergence(_grid));
-                        rmsDivs.push_back(RmsDivergence(_grid));
-                    },
-                    [&]
-                    {
-                        times.clear();
-                        maxDivs.clear();
-                        rmsDivs.clear();
-                    });
+            RunScenario(kSize, 0,
+                [&](FluidGrid& _grid)
+                {
+                    auto const start = Clock::now();
+                    context.GetSolver().Step(_grid, params, kDt);
+                    times.push_back(ElapsedMs(start));
+                    maxDivs.push_back(Solver::MaxDivergence(_grid));
+                    rmsDivs.push_back(RmsDivergence(_grid));
+                },
+                [&]
+                {
+                    times.clear();
+                    maxDivs.clear();
+                    rmsDivs.clear();
+                });
 
-                double const ms     = Summarize(std::move(times)).median;
-                double const maxDiv = Summarize(std::move(maxDivs)).median;
-                double const rmsDiv = Summarize(std::move(rmsDivs)).median;
-                std::printf("  %-9s %5d %10.3f %10.4f %10.4f\n", method.name, iterations, ms, maxDiv, rmsDiv);
-                csv << kSize << ',' << method.name << ',' << iterations << ',' << ms << ',' << maxDiv << ',' << rmsDiv << '\n';
-            }
+            double const ms     = Summarize(std::move(times)).median;
+            double const maxDiv = Summarize(std::move(maxDivs)).median;
+            double const rmsDiv = Summarize(std::move(rmsDivs)).median;
+            std::printf("  %5d %10.3f %10.4f %10.4f\n", iterations, ms, maxDiv, rmsDiv);
+            csv << kSize << ',' << iterations << ',' << ms << ',' << maxDiv << ',' << rmsDiv << '\n';
         }
     }
 

@@ -112,7 +112,7 @@ namespace
         {
             std::size_t const idx = cell.idx;
 
-            // Cellule enfouie : Jacobi / Advect y ont écrit n'importe quoi, et l'advection peut la lire en diagonale
+            // Cellule enfouie : Advect y a écrit n'importe quoi, et l'advection peut la lire en diagonale
             if (cell.fluidMask == 0)
             {
                 x[idx] = 0.0f;

@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <utility>
 #include <vector>
 
 #include "grid/BandDispatcher.h"
@@ -87,56 +86,33 @@ void Solver::LinearSolve(FluidGrid& _grid, SolverParams const& _params, Boundary
     {
         float const* x0 = _x0.data();
 
-        if (_params.linearSolver == LinearSolver::Jacobi)
-        {
-            float const* src = _x.data();
-            float* dst = _grid.scratch.data();
+        float* x = _x.data();
+        std::uint8_t const* solid = _grid.SolidMask().data();
+        std::size_t const uStride = static_cast<std::size_t>(stride);
 
-            // Les valeurs fixées (parois, solides) sont réécrites par SetBoundary après l'échange
+        // Une couleur ne lit que l'autre couleur
+        for (int color = 0; color < 2; ++color)
+        {
             m_dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
                 for (int j = std::max(_rowBegin, range.firstRow); j < _rowEnd; ++j)
                 {
-                    for (std::size_t idx = _grid.Index(range.firstColumn, j), last = _grid.Index(n, j); idx <= last; ++idx)
+                    // Première colonne de la couleur sur cette ligne : (i + j + color) pair
+                    int const firstColumn = range.firstColumn + ((range.firstColumn + j + color) & 1);
+
+                    for (int i = firstColumn; i <= n; i += 2)
                     {
-                        dst[idx] = relax(src, x0, idx);
+                        std::size_t const idx = _grid.Index(i, j);
+
+                        // En place : une valeur fausse ici serait lue par l'autre couleur
+                        if (IsFixed(solid, _b, idx, uStride))
+                            continue;
+
+                        x[idx] = relax(x, x0, idx);
                     }
                 }
             });
-
-            std::swap(_x, _grid.scratch);
-        }
-        else
-        {
-            float* x = _x.data();
-            std::uint8_t const* solid = _grid.SolidMask().data();
-            std::size_t const uStride = static_cast<std::size_t>(stride);
-
-            // Une couleur ne lit que l'autre couleur
-            for (int color = 0; color < 2; ++color)
-            {
-                m_dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
-                    for (int j = std::max(_rowBegin, range.firstRow); j < _rowEnd; ++j)
-                    {
-                        // Première colonne de la couleur sur cette ligne : (i + j + color) pair
-                        int const firstColumn = range.firstColumn + ((range.firstColumn + j + color) & 1);
-
-                        for (int i = firstColumn; i <= n; i += 2)
-                        {
-                            std::size_t const idx = _grid.Index(i, j);
-
-                            // En place : une valeur fausse ici serait lue par l'autre couleur
-                            if (IsFixed(solid, _b, idx, uStride))
-                                continue;
-
-                            x[idx] = relax(x, x0, idx);
-                        }
-                    }
-                });
-            }
         }
 
-        // Jacobi vient d'échanger _x avec scratch
-        KeepOutflowFaces(_grid, _b, _x, _x0);
         SetBoundary(_grid, _b, _x);
     }
 }

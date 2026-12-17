@@ -7,7 +7,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
-#include <utility>
 #include <vector>
 
 #include "grid/BandDispatcher.h"
@@ -79,36 +78,6 @@ namespace
         });
     }
 
-    // Lit p, écrit scratch, puis les échange
-    void JacobiPass(BandDispatcher& _dispatcher, FluidGrid& _grid)
-    {
-        int const n = _grid.CellsPerSide();
-        std::size_t const stride = static_cast<std::size_t>(_grid.Stride());
-        bool const obstacles = HasObstacles(_grid);
-        std::uint8_t const* solid = _grid.SolidMask().data();
-        float const* rhs = _grid.div.data();
-        float const* src = _grid.p.data();
-        float* dst = _grid.scratch.data();
-
-        _dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
-            for (int j = _rowBegin; j < _rowEnd; ++j)
-            {
-                for (std::size_t idx = _grid.Index(1, j), last = _grid.Index(n, j); idx <= last; ++idx)
-                    dst[idx] = RelaxPressure(src, rhs, idx, stride);
-            }
-
-            // Jacobi ne lit que src
-            if (obstacles)
-            {
-                ForEachFluidBoundaryCell(_grid, _rowBegin, _rowEnd, [&](std::size_t _idx, int) {
-                    dst[_idx] = RelaxPressureNeumann(src, rhs, solid, _idx, stride);
-                });
-            }
-        });
-
-        std::swap(_grid.p, _grid.scratch);
-    }
-
     // Une couleur du rouge-noir, en place : ne lit que l'autre couleur
     void RedBlackPass(BandDispatcher& _dispatcher, FluidGrid& _grid, int _color, float _omega)
     {
@@ -169,15 +138,8 @@ namespace
 
         for (int iteration = 0; iteration < _params.iterations; ++iteration)
         {
-            if (_params.linearSolver == LinearSolver::Jacobi)
-            {
-                JacobiPass(_dispatcher, _grid);
-            }
-            else
-            {
-                for (int color = 0; color < 2; ++color)
-                    RedBlackPass(_dispatcher, _grid, color, omega);
-            }
+            for (int color = 0; color < 2; ++color)
+                RedBlackPass(_dispatcher, _grid, color, omega);
 
             // Fantômes = copie : Neumann sur les parois extérieures ; p = 0 derrière une sortie ouverte
             ApplyPressureOuterBoundary(_grid, _grid.p);

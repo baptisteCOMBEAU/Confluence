@@ -189,6 +189,7 @@ void ParticleSim::Solver::Update(float _dt)
     float const dtMax    = 0.4f * m_smoothingRadius / std::max(c, m_recordedMaxVelocity);
 
     int const substeps = std::clamp(int(std::ceil(_dt / dtMax)), 1, 32);
+    m_lastSubstepCount = substeps;
     float const dt = _dt / substeps;
     m_currentMaxVelocity = 0.25f * m_smoothingRadius / dt;
     
@@ -209,7 +210,7 @@ void ParticleSim::Solver::SetSmoothingRadius(float _radius)
 
 vec2 ParticleSim::Solver::ExternalAcceleration(vec2 _pos, vec2 _vel) const
 {
-    vec2 const gravityAccel = vec2(0.0f, m_gravity); // +y is down on your screen
+    vec2 const gravityAccel = vec2(0.0f, m_gravity);
 
     if (m_interaction.strength == 0.0f)
         return gravityAccel;
@@ -228,7 +229,7 @@ vec2 ParticleSim::Solver::ExternalAcceleration(vec2 _pos, vec2 _vel) const
     float const gravityWeight = 1.0f - centreT * glm::clamp(m_interaction.strength / 10.0f, 0.0f, 1.0f);
 
     vec2 accel = gravityAccel * gravityWeight + dirToCentre * centreT * m_interaction.strength * 500.0f;
-    accel -= _vel * centreT; // damps velocity inside the radius, for push AND pull
+    accel -= _vel * centreT; // damps velocity inside the radius
     return accel;
 }
 
@@ -255,6 +256,7 @@ void ParticleSim::Solver::SimulationStep(float _dt)
     
     UpdateSpatialLookup();
     
+    // Update densities
     m_pool.ParallelFor(0, m_positions.size(), [&](std::size_t i)
     {
         float density = 0.0f;

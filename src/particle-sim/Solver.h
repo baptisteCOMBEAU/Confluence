@@ -74,6 +74,13 @@ namespace ParticleSim
         std::vector<vec2> const& Velocities() const { return m_velocities; }
         std::size_t ParticleCount() const { return m_positions.size(); }
 
+        // 0 = hardware concurrency. Do not call during Update()
+        void SetThreadCount(std::size_t _count) { m_pool.SetThreadLimit(_count); }
+        std::size_t ThreadCount() const { return m_pool.ThreadCount(); }
+
+        // Substeps the last Update() split its dt into (adaptive, see Update)
+        int LastSubstepCount() const { return m_lastSubstepCount; }
+
     private:
         void ClampToBounds(vec2& _p, vec2& _v) const;
         vec2 ClampVelocity(vec2 _vel) const;
@@ -107,7 +114,8 @@ namespace ParticleSim
         Interaction m_interaction;
         
         float m_recordedMaxVelocity = 1.0f;
-        
+        int m_lastSubstepCount = 0;
+
         Bounds m_bounds;
 
         std::vector<std::pair<uint32_t, uint32_t>> m_spatialLookup; // cellKey -> index

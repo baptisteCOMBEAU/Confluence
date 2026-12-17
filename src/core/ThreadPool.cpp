@@ -1,6 +1,7 @@
 #include "core/ThreadPool.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <utility>
 
 namespace
@@ -16,6 +17,7 @@ namespace
 
 ThreadPool::ThreadPool(std::size_t _threadCount)
 {
+    m_threadLimit = _threadCount;
     std::size_t const count = ResolveThreadCount(_threadCount);
     m_workers.reserve(count);
 
@@ -45,6 +47,34 @@ void ThreadPool::Shutdown()
         if (worker.joinable())
             worker.join();
     }
+    m_workers.clear();
+}
+
+void ThreadPool::SetThreadLimit(std::size_t _threadLimit)
+{
+    // A worker joining itself would deadlock
+#ifndef NDEBUG
+    for (std::thread const& worker : m_workers)
+        assert(worker.get_id() != std::this_thread::get_id() && "SetThreadLimit called from a pool worker");
+#endif
+
+    std::size_t const count = ResolveThreadCount(_threadLimit);
+    m_threadLimit = _threadLimit;
+
+    if (count == m_workers.size() && !m_tasks.IsClosed())
+        return;
+    
+    Shutdown();
+    m_tasks.Reopen();
+
+    m_workers.reserve(count);
+    for (std::size_t i = 0; i < count; ++i)
+        m_workers.emplace_back([this] { WorkerLoop(); });
+}
+
+std::size_t ThreadPool::ThreadLimit() const
+{
+   return ResolveThreadCount(m_threadLimit);
 }
 
 void ThreadPool::WorkerLoop()

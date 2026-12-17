@@ -78,7 +78,8 @@ namespace
         }
     }
 
-    // Scalaire : réécrit les cellules solides à partir de leurs voisines fluides ; vitesse : ferme leurs faces
+    // Scalaire : réécrit les cellules solides à partir de leurs voisines fluides
+    // Vitesse : ferme leurs faces
     void SetObstacleBoundary(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x)
     {
         std::size_t const stride = static_cast<std::size_t>(_grid.Stride());
@@ -112,7 +113,7 @@ namespace
         {
             std::size_t const idx = cell.idx;
 
-            // Cellule enfouie : Advect y a écrit n'importe quoi, et l'advection peut la lire en diagonale
+            // Cellule enfouie : Advect y écrit n'importe quoi
             if (cell.fluidMask == 0)
             {
                 x[idx] = 0.0f;

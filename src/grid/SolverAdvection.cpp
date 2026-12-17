@@ -61,7 +61,7 @@ namespace
     }
 
     // Fraction [0, 1] du déplacement (_dx, _dy) parcourable en remontant depuis (_x, _y) avant le premier solide.
-    // _reach : distance de Tchebychev au solide le plus proche du point de départ
+    // _reach = distance de Tchebychev au solide le plus proche du point de départ
     float FreePathFraction(FluidGrid const& _grid, std::uint8_t const* _solid, float _x, float _y, float _dx, float _dy,
                            float _reach, float _maxPos)
     {
@@ -129,7 +129,8 @@ namespace
         return (1.0f - s1) * left + s1 * right;
     }
 
-    // Point atteint en remontant depuis (_x, _y) ; valid = ni obstacle ni bord rencontré en chemin
+    // Point atteint en remontant depuis (_x, _y)
+    // valid = ni obstacle ni bord rencontré en chemin
     struct TracedPoint
     {
         float x, y;
@@ -148,8 +149,7 @@ namespace
         return { x, y, valid };
     }
 
-    // MacCormack : _advected + ½ (_original − _roundTrip), borné par les quatre valeurs lues à l'aller
-    // (sinon la correction crée des extrema, donc des oscillations près des fronts)
+    // MacCormack : _advected + 1/2 (_original − _roundTrip), borné par les quatre valeurs lues à l'aller
     float CorrectedValue(float _advected, float _original, float _roundTrip, float const* _field, std::size_t _i00, std::size_t _stride)
     {
         float const a = _field[_i00];
@@ -189,7 +189,8 @@ void Solver::AdvectVelocity(FluidGrid& _grid, SolverParams const& _params, float
     std::uint8_t const* solid = _grid.SolidMask().data();
     std::uint8_t const* solidDistance = _grid.SolidDistance().data();
 
-    // Remonte depuis (_x, _y) ; _reach = distance au solide des deux cellules de part et d'autre de la face
+    // Remonte depuis (_x, _y)
+    // _reach = distance au solide des deux cellules de part et d'autre de la face
     auto backTrace = [&](float _x, float _y, float _velX, float _velY, float _reach, float& _outX, float& _outY) {
         float dx = dt0 * _velX;
         float dy = dt0 * _velY;
@@ -208,7 +209,7 @@ void Solver::AdvectVelocity(FluidGrid& _grid, SolverParams const& _params, float
     m_dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
         for (int j = _rowBegin; j < _rowEnd; ++j)
         {
-            // Faces verticales intérieures (et de sortie en boîte ouverte), au point (i − ½, j)
+            // Faces verticales intérieures (et de sortie en boîte ouverte), au point (i − 1/2, j)
             for (int i = 2; i <= lastFace; ++i)
             {
                 std::size_t const idx = _grid.Index(i, j);
@@ -219,11 +220,11 @@ void Solver::AdvectVelocity(FluidGrid& _grid, SolverParams const& _params, float
                 float y = 0.0f;
                 backTrace(static_cast<float>(i) - 0.5f, static_cast<float>(j), u0[idx], velY, reach, x, y);
 
-                // Indices du champ u : la face i est au point x = i − ½
+                // Indices du champ u -> la face i est au point x = i − 1/2
                 u[idx] = SampleFaces(u0, _grid, x + 0.5f, y, nf + 1.0f, nf);
             }
 
-            // Faces horizontales intérieures, au point (i, j − ½)
+            // Faces horizontales intérieures, au point (i, j − 1/2)
             if (j >= 2)
             {
                 for (int i = 1; i <= n; ++i)
@@ -236,7 +237,7 @@ void Solver::AdvectVelocity(FluidGrid& _grid, SolverParams const& _params, float
                     float y = 0.0f;
                     backTrace(static_cast<float>(i), static_cast<float>(j) - 0.5f, velX, v0[idx], reach, x, y);
 
-                    // Fluide venu d'avant l'entrée : pas de vitesse transverse
+                    // Fluide venu d'avant l'entrée -> pas de vitesse transverse
                     v[idx] = open && x < 0.5f ? 0.0f : SampleFaces(v0, _grid, x, y + 0.5f, nf, nf + 1.0f);
                 }
             }
@@ -252,7 +253,7 @@ void Solver::AdvectVelocity(FluidGrid& _grid, SolverParams const& _params, float
 
 void Solver::CorrectAdvectedVelocity(FluidGrid& _grid, float _dt)
 {
-    // u0 / v0 : vitesse avant advection ; u / v : résultat semi-lagrangien
+    // u0 / v0 = vitesse avant advection -> u / v = résultat semi-lagrangien
     float const* u = _grid.u.data();
     float const* v = _grid.v.data();
     float const* u0 = _grid.u0.data();
@@ -273,7 +274,7 @@ void Solver::CorrectAdvectedVelocity(FluidGrid& _grid, float _dt)
     m_dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
         for (int j = _rowBegin; j < _rowEnd; ++j)
         {
-            // Faces verticales, au point (i − ½, j)
+            // Faces verticales, au point (i − 1/2, j)
             for (int i = 2; i <= lastFace; ++i)
             {
                 std::size_t const idx = _grid.Index(i, j);
@@ -286,7 +287,7 @@ void Solver::CorrectAdvectedVelocity(FluidGrid& _grid, float _dt)
                 TracedPoint const back = Trace(_grid, solid, obstacles, x, y, dx, dy, reach, maxPos);
                 TracedPoint const forth = Trace(_grid, solid, obstacles, x, y, -dx, -dy, reach, maxPos);
 
-                // Contre un bord ou un obstacle, l'aller-retour n'a pas de sens : on garde le semi-lagrangien
+                // Contre un bord ou un obstacle, l'aller-retour n'a pas de sens -> on garde le semi-lagrangien
                 uOut[idx] = u[idx];
                 if (back.valid && forth.valid)
                 {
@@ -295,7 +296,7 @@ void Solver::CorrectAdvectedVelocity(FluidGrid& _grid, float _dt)
                 }
             }
 
-            // Faces horizontales, au point (i, j − ½)
+            // Faces horizontales, au point (i, j − 1/2)
             if (j >= 2)
             {
                 for (int i = 1; i <= n; ++i)

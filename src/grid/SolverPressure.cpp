@@ -78,7 +78,7 @@ namespace
         });
     }
 
-    // Une couleur du rouge-noir, en place : ne lit que l'autre couleur
+    // Une couleur du rouge-noir, elle ne lit que l'autre couleur
     void RedBlackPass(BandDispatcher& _dispatcher, FluidGrid& _grid, int _color, float _omega)
     {
         int const n = _grid.CellsPerSide();
@@ -89,8 +89,7 @@ namespace
         float* p = _grid.p.data();
 
         _dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
-            // Valeurs Neumann calculées avant la boucle principale, qui écrase p aux cellules de bord :
-            // elles ne lisent que l'autre couleur, inchangée pendant cette passe
+            // Valeurs Neumann calculées avant la boucle principale, qui écrase p aux cellules de bord
             thread_local std::vector<float> boundaryValues;
             if (obstacles)
             {
@@ -128,11 +127,11 @@ namespace
     {
         float const omega = _params.sorWeight;
 
-        // Hors de ]0, 2[ le SOR diverge (NaN compris : la comparaison échoue)
+        // Hors de ]0, 2[ le SOR diverge (NaN compris -> la comparaison échoue)
         if (!(omega > 0.0f && omega < 2.0f))
             throw std::invalid_argument("Solver: sorWeight must be in ]0, 2[");
 
-        // Départ à chaud : les fantômes peuvent dater d'avant l'ouverture de la boîte
+        // Départ à chaud
         if (_grid.IsOpen())
             ApplyPressureOuterBoundary(_grid, _grid.p);
 
@@ -141,13 +140,12 @@ namespace
             for (int color = 0; color < 2; ++color)
                 RedBlackPass(_dispatcher, _grid, color, omega);
 
-            // Fantômes = copie : Neumann sur les parois extérieures ; p = 0 derrière une sortie ouverte
+            // Neumann sur les parois extérieures
             ApplyPressureOuterBoundary(_grid, _grid.p);
         }
     }
 
-    // Gradient par face = (p[cellule] − p[cellule voisine]) / h. Les faces de paroi ne sont pas touchées ;
-    // les faces au contact d'un solide reçoivent une valeur que SetBoundary remet à zéro
+    // Gradient par face = (p[cellule] − p[cellule voisine]) / h
     void SubtractPressureGradient(BandDispatcher& _dispatcher, FluidGrid& _grid)
     {
         int const n = _grid.CellsPerSide();
@@ -166,7 +164,7 @@ namespace
                 for (std::size_t idx = _grid.Index(2, j), last = _grid.Index(lastFace, j); idx <= last; ++idx)
                     u[idx] -= gradientScale * (p[idx] - p[idx - 1]);
 
-                // Faces horizontales intérieures : lignes 2..N (la ligne j écrit la face basse de ses cellules)
+                // Faces horizontales intérieures : lignes 2..N 
                 if (j >= 2)
                 {
                     for (std::size_t idx = _grid.Index(1, j), last = _grid.Index(n, j); idx <= last; ++idx)

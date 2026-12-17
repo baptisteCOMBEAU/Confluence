@@ -7,17 +7,6 @@
 
 #include "grid/BandDispatcher.h"
 
-// Déroulement d'un pas. Les étapes sont dans SolverAdvection.cpp, SolverDiffusion.cpp et SolverPressure.cpp
-//
-// Grille décalée (MAC), mêmes tableaux (N + 2)² que les champs scalaires :
-//   u[Index(i, j)] = composante x sur la face gauche de la cellule (i, j), au point (i − ½, j)
-//   v[Index(i, j)] = composante y sur la face basse de la cellule (i, j), au point (i, j − ½)
-// Faces de paroi (u colonnes 1 et N + 1, v lignes 1 et N + 1) et faces touchant un solide : vitesse nulle.
-// Boîte ouverte (WindTunnel) : u colonne 1 = vitesse d'entrée, u colonne N + 1 = inconnue, avec p = 0 dans la colonne
-// fantôme de droite. Les lignes 1 et N + 1 de v restent fermées.
-// Divergence d'une cellule = (u[i+1] − u[i] + v[j+1] − v[j]) / h : avec le gradient par face, D∘G est exactement
-// le Laplacien à 5 points (Neumann aux faces fermées), la projection est donc exacte jusqu'aux parois.
-
 Solver::Solver(BandDispatcher& _dispatcher) : m_dispatcher(_dispatcher)
 {
 }
@@ -110,7 +99,7 @@ void Solver::AddVelocitySources(FluidGrid& _grid, float _dt)
     float const* sv = _grid.v0.data();
     int const n = _grid.CellsPerSide();
 
-    // Les faces de paroi (colonne / ligne N + 1) restent nulles : SetBoundary suit
+    // Les faces de paroi (colonne / ligne N + 1) restent nulles
     m_dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
         for (int j = _rowBegin; j < _rowEnd; ++j)
         {

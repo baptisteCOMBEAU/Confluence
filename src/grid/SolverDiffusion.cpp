@@ -11,7 +11,7 @@
 
 namespace
 {
-    // La diffusion ne traite pas les faces de sortie : elles gardent leur valeur d'avant
+    // La diffusion ne traite pas les faces de sortie
     void KeepOutflowFaces(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x, std::vector<float> const& _x0)
     {
         if (_b != Boundary::VelocityX || !_grid.IsOpen())
@@ -22,7 +22,7 @@ namespace
             _x[_grid.Index(n + 1, j)] = _x0[_grid.Index(n + 1, j)];
     }
 
-    // Bornes des valeurs inconnues d'un champ : les faces de paroi sont fixées par les conditions aux limites
+    // Bornes des valeurs inconnues d'un champ -> les faces de paroi sont fixées par les conditions aux limites
     struct FieldRange
     {
         int firstColumn;
@@ -41,7 +41,7 @@ namespace
         return { 1, 1 };
     }
 
-    // Valeur fixée par un solide : la cellule pour un scalaire, une des deux cellules de part et d'autre pour une face
+    // Valeur fixée par un solide -> la cellule pour un scalaire, une des deux cellules de part et d'autre pour une face
     bool IsFixed(std::uint8_t const* _solid, Boundary _b, std::size_t _idx, std::size_t _stride)
     {
         switch (_b)
@@ -96,14 +96,14 @@ void Solver::LinearSolve(FluidGrid& _grid, SolverParams const& _params, Boundary
             m_dispatcher.Run(n, [&](int _rowBegin, int _rowEnd) {
                 for (int j = std::max(_rowBegin, range.firstRow); j < _rowEnd; ++j)
                 {
-                    // Première colonne de la couleur sur cette ligne : (i + j + color) pair
+                    // Première colonne de la couleur sur cette ligne
                     int const firstColumn = range.firstColumn + ((range.firstColumn + j + color) & 1);
 
                     for (int i = firstColumn; i <= n; i += 2)
                     {
                         std::size_t const idx = _grid.Index(i, j);
 
-                        // En place : une valeur fausse ici serait lue par l'autre couleur
+                        // En place -> une valeur fausse ici serait lue par l'autre couleur
                         if (IsFixed(solid, _b, idx, uStride))
                             continue;
 

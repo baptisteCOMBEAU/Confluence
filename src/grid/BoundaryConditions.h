@@ -5,7 +5,6 @@
 
 #include "grid/FluidGrid.h"
 
-// Nature du champ, qui fixe ses conditions aux limites
 enum class Boundary
 {
     Scalar,    // centres de cellules : fantômes et solides copient leurs voisines (Neumann)
@@ -14,7 +13,7 @@ enum class Boundary
     VelocityY, // faces horizontales (grille MAC) : faces de paroi et touchant un solide nulles
 };
 
-// Obstacles puis bords extérieurs. Séquentiel : à appeler entre deux passes parallèles
+// Obstacles puis bords extérieurs
 void SetBoundary(FluidGrid const& _grid, Boundary _b, std::vector<float>& _x);
 
 // Pression : Neumann aux parois et à l'entrée (vitesse imposée), nulle derrière une sortie ouverte

@@ -5,7 +5,7 @@
 
 #include "core/ThreadPool.hpp"
 
-// Processeur x86 (Intel / AMD), avec MSVC puis GCC / Clang
+// Processeur x86 (Intel / AMD)
 #if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
     #define CONFLUENCE_X86
     #include <immintrin.h>
@@ -21,7 +21,7 @@ namespace
         return _bandCount;
     }
 
-    // Indique au cœur qu'on est dans une boucle d'attente
+    // Indique au coeur qu'on est dans une boucle d'attente
     inline void CpuRelax()
     {
 #ifdef CONFLUENCE_X86
